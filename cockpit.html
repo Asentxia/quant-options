@@ -1,0 +1,743 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Options Situational-Awareness Cockpit — TradingView Pro & Live Options GEX</title>
+  <!-- TradingView Official Advanced Real-Time Charting Library -->
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <!-- Lightweight Charts v5 for Quantitative Options Overlays -->
+  <script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --panel2: #161f30;
+      --border: #22304a;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #22d3ee;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --violet: #a78bfa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.5px;
+      color: var(--cyan);
+      margin-right: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill-row { display: flex; gap: 5px; }
+    .pill {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pill.active, .pill:hover { border-color: var(--cyan); color: var(--cyan); background: rgba(34, 211, 238, 0.1); }
+    input.ctrl {
+      background: #0d1422;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 5px 9px;
+      border-radius: 5px;
+      font-size: 12px;
+      width: 105px;
+    }
+    input.ctrl.wide { width: 140px; }
+    button.btn {
+      background: #0ea5e9;
+      border: none;
+      color: #031524;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 5px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button.btn:hover { background: #38bdf8; }
+    button.btn.secondary {
+      background: var(--panel2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.btn.secondary.on {
+      border-color: var(--cyan);
+      color: var(--cyan);
+      background: rgba(34, 211, 238, 0.12);
+    }
+    .macro-banner {
+      background: rgba(245, 158, 11, 0.12);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      padding: 5px 14px;
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .main {
+      display: grid;
+      grid-template-columns: 1fr 400px;
+      flex: 1;
+      min-height: 0;
+    }
+    .chart-wrap {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+      position: relative;
+    }
+    .chart-nav-tabs {
+      display: flex;
+      align-items: center;
+      background: #0e1523;
+      border-bottom: 1px solid var(--border);
+      padding: 4px 10px;
+      gap: 6px;
+      justify-content: space-between;
+    }
+    .tab-group { display: flex; gap: 6px; }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 4px 12px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--panel2);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .tier-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+    }
+    .tier-bar label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      color: var(--muted);
+    }
+    .tier-bar input { accent-color: var(--cyan); }
+    .chart-pane {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    #tv-widget-container {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      top: 0; left: 0;
+    }
+    #lwc-container {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      top: 0; left: 0;
+      display: none;
+    }
+    .sidebar {
+      background: var(--panel);
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .card h3 {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--muted);
+      margin-bottom: 7px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .verdict-box { border-left: 4px solid var(--cyan); }
+    .verdict-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-weight: 800;
+      font-size: 13px;
+      letter-spacing: 0.4px;
+    }
+    .badge.Intact { background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid #10b981; }
+    .badge.Pullback-normal { background: rgba(34,211,238,0.18); color: #67e8f9; border: 1px solid #22d3ee; }
+    .badge.Consolidating { background: rgba(167,139,250,0.2); color: #c4b5fd; border: 1px solid #a78bfa; }
+    .badge.Warning { background: rgba(245,158,11,0.22); color: #fcd34d; border: 1px solid #f59e0b; }
+    .badge.Invalidated { background: rgba(239,68,68,0.25); color: #fca5a5; border: 1px solid #ef4444; }
+    .badge.Unknown { background: rgba(148,163,184,0.2); color: #cbd5e1; border: 1px solid #64748b; }
+    .kill-box {
+      font-size: 14px;
+      font-weight: 800;
+      color: #fca5a5;
+      background: rgba(239,68,68,0.18);
+      border: 1px solid rgba(239,68,68,0.5);
+      padding: 3px 8px;
+      border-radius: 5px;
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      font-size: 12px;
+    }
+    .kv { display: flex; justify-content: space-between; }
+    .kv span:first-child { color: var(--muted); }
+    .kv span:last-child { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .warn-item {
+      background: rgba(239,68,68,0.13);
+      border: 1px solid rgba(239,68,68,0.35);
+      color: #fecaca;
+      border-radius: 5px;
+      padding: 6px 8px;
+      font-size: 11.5px;
+      margin-bottom: 5px;
+    }
+    .gex-row {
+      display: grid;
+      grid-template-columns: 52px 1fr 56px;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      margin-bottom: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .gex-bar-bg {
+      height: 10px;
+      background: #0d1422;
+      border-radius: 3px;
+      overflow: hidden;
+      display: flex;
+    }
+    .gex-bar-fill { height: 100%; transition: width 0.2s ease; }
+    .lvl-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .lvl-table td { padding: 4px 2px; border-bottom: 1px solid #1a2538; }
+    .lvl-tag {
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span>OPTIONS CO-PILOT</span>
+      <span style="font-size:10px; background:#0284c7; color:#fff; padding:2px 6px; border-radius:4px;">LIVE COCKPIT</span>
+    </div>
+    <div class="pill-row" id="quick-tickers">
+      <button class="pill active" data-t="SPY" data-tv="AMEX:SPY">SPY</button>
+      <button class="pill" data-t="QQQ" data-tv="NASDAQ:QQQ">QQQ</button>
+      <button class="pill" data-t="NVDA" data-tv="NASDAQ:NVDA">NVDA</button>
+      <button class="pill" data-t="AAPL" data-tv="NASDAQ:AAPL">AAPL</button>
+      <button class="pill" data-t="TSLA" data-tv="NASDAQ:TSLA">TSLA</button>
+      <button class="pill" data-t="AMD" data-tv="NASDAQ:AMD">AMD</button>
+      <button class="pill" data-t="MSFT" data-tv="NASDAQ:MSFT">MSFT</button>
+      <button class="pill" data-t="AMZN" data-tv="NASDAQ:AMZN">AMZN</button>
+      <button class="pill" data-t="IWM" data-tv="AMEX:IWM">IWM</button>
+    </div>
+    <input type="text" id="ticker-input" class="ctrl" placeholder="Ticker" value="SPY" />
+    <input type="text" id="contract-input" class="ctrl wide" placeholder="Contract (e.g. 731C 0DTE)" value="731C 0DTE" />
+    <button class="btn" id="load-btn">Analyze (Space)</button>
+    <button class="btn secondary on" id="auto-btn">Auto 15s: ON</button>
+    <span style="font-size:11.5px; color:var(--muted); margin-left:auto;" id="status-time">Initializing...</span>
+  </div>
+
+  <div class="macro-banner">
+    <span id="spot-banner">Loading live market snapshot...</span>
+    <span style="color:#cbd5e1; font-weight:600;" id="macro-status">Market Status: Cash Session</span>
+  </div>
+
+  <div class="main">
+    <div class="chart-wrap">
+      <div class="chart-nav-tabs">
+        <div class="tab-group">
+          <button class="tab-btn active" id="btn-show-tv">TradingView Interactive Pro Chart</button>
+          <button class="tab-btn" id="btn-show-lwc">Options Overlays &amp; GEX Canvas</button>
+        </div>
+        <div class="tier-bar" id="lwc-filters" style="display:none;">
+          <label><input type="checkbox" id="chk-kill" checked /> KILL</label>
+          <label><input type="checkbox" id="chk-t1" checked /> T1 GEX/VWAP</label>
+          <label><input type="checkbox" id="chk-t2" checked /> T2 OR/PD</label>
+          <label><input type="checkbox" id="chk-t3" checked /> T3 S/R &amp; POC</label>
+        </div>
+      </div>
+
+      <div class="chart-pane">
+        <!-- TradingView Advanced Official Real-Time Chart Container -->
+        <div id="tv-widget-container"></div>
+        <!-- High-Performance Canvas for GEX Walls and Kill Lines -->
+        <div id="lwc-container"></div>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <!-- 6-State Position Verdict -->
+      <div class="card verdict-box" id="verdict-card">
+        <h3><span>6-State Position Verdict</span><span id="bias-tag">--</span></h3>
+        <div class="verdict-row">
+          <span class="badge Unknown" id="verdict-badge">LOADING</span>
+          <span class="kill-box" id="kill-price">KILL: --</span>
+        </div>
+        <div class="why-txt" id="verdict-why" style="font-size:12px; margin-bottom:5px; color:#e2e8f0;">Fetching closed bars &amp; live GEX...</div>
+        <div class="flip-txt" id="verdict-flip" style="font-size:11.5px; color:var(--muted);"></div>
+      </div>
+
+      <!-- Intraday Move Classification Tag -->
+      <div class="card" id="move-tag-card" style="display:none; border-left: 4px solid var(--cyan);">
+        <h3><span>Move Classification</span><span id="move-badge-pill" style="font-weight:700;">--</span></h3>
+        <div id="move-tag-desc" style="font-size:12px; margin: 4px 0 6px 0; color: #e2e8f0;"></div>
+        <div id="move-tag-action" style="font-size:12px; font-weight:700; color: var(--cyan);"></div>
+      </div>
+
+      <!-- Robinhood Limit Order Walking Assistant -->
+      <div class="card" id="robinhood-card" style="display:none; border: 1px solid #10b981; background: #061a14;">
+        <h3 style="color:#10b981;"><span>Robinhood Limit Order Assistant</span><span id="rh-contract-tag">--</span></h3>
+        <div style="font-size:12px; margin-bottom:6px;" id="rh-market-summary"></div>
+        <div style="font-size:12px; line-height:1.5; color:#e2e8f0;">
+          <div id="rh-step1" style="color:#34d399; margin-bottom:3px;"></div>
+          <div id="rh-step2" style="color:#fde047; margin-bottom:3px;"></div>
+          <div id="rh-ceiling" style="color:#f87171; font-weight:700;"></div>
+        </div>
+      </div>
+
+      <!-- Behavioral Guardrails -->
+      <div class="card" id="warnings-card" style="display:none;">
+        <h3><span style="color:#ef4444;">Behavioral &amp; Risk Guardrails</span></h3>
+        <div id="warnings-list"></div>
+      </div>
+
+      <!-- Contract Audit -->
+      <div class="card" id="contract-card" style="display:none;">
+        <h3><span>Contract Greeks &amp; Liquidity</span><span id="c-spec">--</span></h3>
+        <div class="kv-grid" id="contract-grid"></div>
+      </div>
+
+      <!-- Unusual Whales Institutional Flow -->
+      <div class="card" id="uw-card">
+        <h3><span>Institutional Flow &amp; Whales</span><span id="uw-badge">Unusual Whales</span></h3>
+        <div class="kv-grid" id="uw-grid">
+          <div class="kv"><span>Net Premium</span><span id="uw-net-prem">--</span></div>
+          <div class="kv"><span>Market Tide</span><span id="uw-tide">--</span></div>
+          <div class="kv"><span>Whale Sweeps</span><span id="uw-whale-alerts">--</span></div>
+          <div class="kv"><span>Dark Pool Block</span><span id="uw-dp">--</span></div>
+        </div>
+      </div>
+
+      <!-- Tier 1 Structure -->
+      <div class="card">
+        <h3><span>Tier 1 &amp; GEX Profile</span><span id="squeeze-tag">Squeeze: --</span></h3>
+        <div class="kv-grid" id="metrics-grid"></div>
+      </div>
+
+      <!-- Live GEX Profile Bars -->
+      <div class="card">
+        <h3><span>Dealer GEX Map (Pinning Strikes)</span><span id="gex-regime">--</span></h3>
+        <div id="gex-bars"></div>
+      </div>
+
+      <!-- Key Levels Table -->
+      <div class="card">
+        <h3><span>All Playbook Levels</span><span>Distance</span></h3>
+        <table class="lvl-table"><tbody id="levels-tbody"></tbody></table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentTvWidget = null;
+    let currentTicker = 'SPY';
+    let currentTvSymbol = 'AMEX:SPY';
+    let activePriceLines = [];
+    let lastData = null;
+    let autoRefresh = true;
+    let timer = null;
+
+    // Map common US tickers to TradingView exchange prefixes
+    const TV_EXCHANGE_MAP = {
+      'SPY': 'AMEX:SPY',
+      'QQQ': 'NASDAQ:QQQ',
+      'IWM': 'AMEX:IWM',
+      'DIA': 'AMEX:DIA',
+      'NVDA': 'NASDAQ:NVDA',
+      'AAPL': 'NASDAQ:AAPL',
+      'TSLA': 'NASDAQ:TSLA',
+      'AMD': 'NASDAQ:AMD',
+      'MSFT': 'NASDAQ:MSFT',
+      'AMZN': 'NASDAQ:AMZN',
+      'META': 'NASDAQ:META',
+      'GOOGL': 'NASDAQ:GOOGL'
+    };
+
+    function initTradingViewWidget(symbol) {
+      currentTvSymbol = symbol || TV_EXCHANGE_MAP[currentTicker] || `NASDAQ:${currentTicker}`;
+      document.getElementById('tv-widget-container').innerHTML = '';
+      currentTvWidget = new TradingView.widget({
+        autosize: true,
+        symbol: currentTvSymbol,
+        interval: '5',
+        timezone: 'America/Phoenix',
+        theme: 'dark',
+        style: '1',
+        locale: 'en',
+        toolbar_bg: '#0b0f17',
+        enable_publishing: false,
+        hide_top_toolbar: false,
+        hide_legend: false,
+        save_image: false,
+        container_id: 'tv-widget-container',
+        studies: [
+          'VWAP@tv-basicstudies',
+          'MASimple@tv-basicstudies'
+        ]
+      });
+    }
+
+    // Lightweight Charts Setup for Options Overlays Canvas
+    const lwcContainer = document.getElementById('lwc-container');
+    const chart = LightweightCharts.createChart(lwcContainer, {
+      layout: { background: { type: 'solid', color: '#0b0f17' }, textColor: '#cbd5e1' },
+      grid: { vertLines: { color: 'rgba(34, 48, 74, 0.35)' }, horzLines: { color: 'rgba(34, 48, 74, 0.35)' } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      rightPriceScale: { borderColor: '#22304a', scaleMargins: { top: 0.12, bottom: 0.18 } },
+      timeScale: { borderColor: '#22304a', timeVisible: true, secondsVisible: false }
+    });
+
+    const candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
+      upColor: '#10b981', downColor: '#ef4444', borderVisible: false, wickUpColor: '#10b981', wickDownColor: '#ef4444'
+    });
+    const volumeSeries = chart.addSeries(LightweightCharts.HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '' });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+
+    const vwapSeries = chart.addSeries(LightweightCharts.LineSeries, { color: '#22d3ee', lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: 'VWAP' });
+    const ema9Series = chart.addSeries(LightweightCharts.LineSeries, { color: '#fbbf24', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    const ema21Series = chart.addSeries(LightweightCharts.LineSeries, { color: '#a78bfa', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+
+    function resizeLwc() {
+      chart.applyOptions({ width: lwcContainer.clientWidth, height: lwcContainer.clientHeight });
+    }
+    window.addEventListener('resize', resizeLwc);
+
+    // Tab Switching
+    document.getElementById('btn-show-tv').addEventListener('click', () => {
+      document.getElementById('btn-show-tv').classList.add('active');
+      document.getElementById('btn-show-lwc').classList.remove('active');
+      document.getElementById('tv-widget-container').style.display = 'block';
+      document.getElementById('lwc-container').style.display = 'none';
+      document.getElementById('lwc-filters').style.display = 'none';
+    });
+
+    document.getElementById('btn-show-lwc').addEventListener('click', () => {
+      document.getElementById('btn-show-lwc').classList.add('active');
+      document.getElementById('btn-show-tv').classList.remove('active');
+      document.getElementById('tv-widget-container').style.display = 'none';
+      document.getElementById('lwc-container').style.display = 'block';
+      document.getElementById('lwc-filters').style.display = 'flex';
+      resizeLwc();
+      if (lastData) {
+        drawLevels(lastData);
+        chart.timeScale().fitContent();
+      }
+    });
+
+    function lineStyleEnum(s) {
+      if (s === 'solid') return LightweightCharts.LineStyle.Solid;
+      if (s === 'dotted') return LightweightCharts.LineStyle.Dotted;
+      return LightweightCharts.LineStyle.Dashed;
+    }
+
+    function drawLevels(data) {
+      for (const pl of activePriceLines) {
+        candleSeries.removePriceLine(pl);
+      }
+      activePriceLines = [];
+
+      const showKill = document.getElementById('chk-kill').checked;
+      const showT1 = document.getElementById('chk-t1').checked;
+      const showT2 = document.getElementById('chk-t2').checked;
+      const showT3 = document.getElementById('chk-t3').checked;
+
+      const spot = data.spot;
+      const levels = data.levels || [];
+      for (const lvl of levels) {
+        if (lvl.tier === 0 && !showKill) continue;
+        if (lvl.tier === 1 && !showT1) continue;
+        if (lvl.tier === 2 && !showT2) continue;
+        if (lvl.tier === 3 && !showT3) continue;
+        if (lvl.tier === 4) continue; // Skip Tier 4 info lines on canvas
+        // Filter out levels farther than 3.0% from spot to preserve candle thickness
+        if (Math.abs(lvl.price - spot) / spot > 0.035) continue;
+
+        const pl = candleSeries.createPriceLine({
+          price: lvl.price,
+          color: lvl.color,
+          lineWidth: lvl.tier === 0 ? 2 : 1,
+          lineStyle: lineStyleEnum(lvl.style),
+          axisLabelVisible: true,
+          title: lvl.name,
+        });
+        activePriceLines.push(pl);
+      }
+    }
+
+    function renderAll(data) {
+      lastData = data;
+      document.getElementById('status-time').textContent = `Updated ${data.timestamp_mst}`;
+      document.getElementById('spot-banner').textContent =
+        `${data.ticker}: $${data.spot.toFixed(2)}  (Day: ${data.day_change_pct > 0 ? '+' : ''}${data.day_change_pct}% | VWAP $${data.tier1.session_vwap} | GEX Put Wall $${data.tier1.gex_put_wall ?? '--'} / Call Wall $${data.tier1.gex_call_wall ?? '--'})`;
+
+      if (data.chart && data.chart.candles_5m && data.chart.candles_5m.length) {
+        candleSeries.setData(data.chart.candles_5m);
+        volumeSeries.setData(data.chart.volume);
+        vwapSeries.setData(data.chart.vwap);
+        ema9Series.setData(data.chart.ema9);
+        ema21Series.setData(data.chart.ema21);
+        chart.timeScale().fitContent();
+      }
+      drawLevels(data);
+
+      // AI Verdict
+      const v = data.verdict_ai || data.verdict_gemini || data.verdict_deterministic;
+      const badge = document.getElementById('verdict-badge');
+      badge.textContent = v.state.toUpperCase();
+      badge.className = 'badge ' + v.state;
+      document.getElementById('bias-tag').textContent = `Bias: ${data.bias_evaluated} | ${v._ai_tier || 'Deterministic'}`;
+      document.getElementById('kill-price').textContent = `KILL: $${Number(v.kill_price).toFixed(2)}`;
+      document.getElementById('verdict-why').textContent = v.why;
+      document.getElementById('verdict-flip').textContent = `Flip Trigger: ${v.what_flips_it}`;
+
+      // Move Tag Badge
+      const mCard = document.getElementById('move-tag-card');
+      if (data.move_action) {
+        mCard.style.display = 'block';
+        mCard.style.borderColor = data.move_action.badge_color;
+        mCard.style.background = data.move_action.badge_bg;
+        const pill = document.getElementById('move-badge-pill');
+        pill.textContent = data.move_action.badge_text;
+        pill.style.color = data.move_action.badge_color;
+        document.getElementById('move-tag-desc').textContent = data.move_action.description;
+        document.getElementById('move-tag-action').textContent = 'Action: ' + data.move_action.action;
+        document.getElementById('move-tag-action').style.color = data.move_action.badge_color;
+      } else {
+        mCard.style.display = 'none';
+      }
+
+      // Robinhood Limit Walker
+      const rhCard = document.getElementById('robinhood-card');
+      if (data.robinhood_execution && data.robinhood_execution.available) {
+        rhCard.style.display = 'block';
+        const rh = data.robinhood_execution;
+        document.getElementById('rh-contract-tag').textContent = rh.contract;
+        document.getElementById('rh-market-summary').innerHTML = `NBBO: <b>$${rh.bid.toFixed(2)}</b> x <b>$${rh.ask.toFixed(2)}</b> (Mid: <b>$${rh.mid.toFixed(2)}</b> | Spread: <span style="color:${rh.is_wide_spread ? '#ef4444' : '#10b981'}">${rh.spread_pct}%</span>)`;
+        document.getElementById('rh-step1').textContent = rh.step1;
+        document.getElementById('rh-step2').textContent = rh.step2;
+        document.getElementById('rh-ceiling').textContent = rh.max_ceiling;
+      } else {
+        rhCard.style.display = 'none';
+      }
+
+      // Unusual Whales
+      const uw = data.unusual_whales;
+      if (uw && uw.available) {
+        document.getElementById('uw-card').style.display = 'block';
+        document.getElementById('uw-net-prem').textContent = uw.net_premium ? uw.net_premium.bias : 'N/A';
+        document.getElementById('uw-tide').textContent = uw.market_tide ? uw.market_tide.bias : 'N/A';
+        document.getElementById('uw-whale-alerts').textContent = uw.whale_alerts ? `${uw.whale_alerts.count} sweeps (+$${uw.whale_alerts.bull_prem_k}k / -$${uw.whale_alerts.bear_prem_k}k)` : '0';
+        document.getElementById('uw-dp').textContent = (uw.dark_pool_tier4 && uw.dark_pool_tier4.length) ? `$${uw.dark_pool_tier4[0].price} ($${uw.dark_pool_tier4[0].notional_m}M)` : 'None';
+      }
+
+      // Guardrail warnings
+      const wCard = document.getElementById('warnings-card');
+      const wList = document.getElementById('warnings-list');
+      if (data.guardrail_warnings && data.guardrail_warnings.length) {
+        wCard.style.display = 'block';
+        wList.innerHTML = data.guardrail_warnings.map(w => `<div class="warn-item">${w}</div>`).join('');
+      } else {
+        wCard.style.display = 'none';
+      }
+
+      // Contract Greeks Audit
+      const cCard = document.getElementById('contract-card');
+      if (data.contract_audit && data.contract_audit.quote) {
+        cCard.style.display = 'block';
+        const ca = data.contract_audit;
+        const q = ca.quote;
+        document.getElementById('c-spec').textContent = ca.spec.raw;
+        document.getElementById('contract-grid').innerHTML = `
+          <div class="kv"><span>Bid / Ask</span><span>$${q.bid.toFixed(2)} / $${q.ask.toFixed(2)}</span></div>
+          <div class="kv"><span>Spread %</span><span style="color:${ca.wide_spread_flag ? '#ef4444':'#10b981'}">${q.spread_pct}%</span></div>
+          <div class="kv"><span>IV / Delta</span><span>${q.iv}% / ${q.delta}</span></div>
+          <div class="kv"><span>Gamma / Theta</span><span>${q.gamma} / ${q.theta}</span></div>
+          <div class="kv"><span>OI / Vol</span><span>${q.oi} / ${q.vol}</span></div>
+          <div class="kv"><span>Dist (ATR15)</span><span>${ca.distance_in_atr15} ATR</span></div>
+        `;
+      } else {
+        cCard.style.display = 'none';
+      }
+
+      // Structure metrics
+      const t1 = data.tier1, ind = data.indicators, gex = data.options_gex;
+      document.getElementById('squeeze-tag').textContent = ind.squeeze_on ? 'SQUEEZE: ACTIVE' : 'Squeeze: OFF';
+      document.getElementById('metrics-grid').innerHTML = `
+        <div class="kv"><span>Session VWAP</span><span style="color:#22d3ee">$${t1.session_vwap} (${t1.vwap_slope})</span></div>
+        <div class="kv"><span>Dist VWAP</span><span>${t1.dist_from_vwap_atr5 > 0 ? '+' : ''}${t1.dist_from_vwap_atr5} ATR</span></div>
+        <div class="kv"><span>Call Wall</span><span style="color:#10b981">$${t1.gex_call_wall ?? '--'}</span></div>
+        <div class="kv"><span>Put Wall</span><span style="color:#f43f5e">$${t1.gex_put_wall ?? '--'}</span></div>
+        <div class="kv"><span>Gamma Flip</span><span style="color:#f59e0b">$${t1.gex_gamma_flip ?? '--'}</span></div>
+        <div class="kv"><span>Implied Move</span><span>±$${gex.implied_move ?? '--'} (${gex.implied_move_pct ?? '--'}%)</span></div>
+        <div class="kv"><span>5m RVOL</span><span>${ind.rvol_5m}x</span></div>
+        <div class="kv"><span>ATR 5m / 15m</span><span>$${ind.atr5} / $${ind.atr15}</span></div>
+      `;
+
+      // GEX Profile Bars
+      document.getElementById('gex-regime').textContent = gex.available ? `${gex.expiry} (${gex.dte}DTE)` : 'N/A';
+      if (gex.available && gex.profile) {
+        const near = [...gex.profile]
+          .sort((a, b) => Math.abs(a.strike - data.spot) - Math.abs(b.strike - data.spot))
+          .slice(0, 10)
+          .sort((a, b) => b.strike - a.strike);
+        const maxAbs = Math.max(...near.map(r => Math.abs(r.net_gex_m)), 0.01);
+        document.getElementById('gex-bars').innerHTML = near.map(r => {
+          const pct = Math.min(100, (Math.abs(r.net_gex_m) / maxAbs) * 100);
+          const col = r.net_gex_m >= 0 ? '#10b981' : '#f43f5e';
+          const isSpot = Math.abs(r.strike - data.spot) <= 1.0;
+          return `<div class="gex-row" style="${isSpot ? 'color:#22d3ee;font-weight:700;' : ''}">
+            <span>$${r.strike}</span>
+            <div class="gex-bar-bg"><div class="gex-bar-fill" style="width:${pct}%; background:${col};"></div></div>
+            <span style="text-align:right; color:${col}">${r.net_gex_m >= 0 ? '+' : ''}${r.net_gex_m.toFixed(1)}M</span>
+          </div>`;
+        }).join('');
+      }
+
+      // Levels Table
+      const sortedLvls = [...(data.levels || [])].sort((a, b) => b.price - a.price);
+      document.getElementById('levels-tbody').innerHTML = sortedLvls.map(l => {
+        const dist = l.price - data.spot;
+        const tLabel = l.tier === 0 ? 'KILL' : `T${l.tier}`;
+        return `<tr>
+          <td><span class="lvl-tag" style="background:${l.color}22; color:${l.color}; border:1px solid ${l.color}66">${tLabel}</span></td>
+          <td>${l.name}</td>
+          <td style="text-align:right; font-weight:700">$${l.price.toFixed(2)}</td>
+          <td style="text-align:right; color:${dist >= 0 ? '#10b981' : '#f43f5e'}">${dist >= 0 ? '+' : ''}${dist.toFixed(2)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function fetchData() {
+      const t = document.getElementById('ticker-input').value.trim().toUpperCase() || 'SPY';
+      const c = document.getElementById('contract-input').value.trim();
+      currentTicker = t;
+      const tvSym = TV_EXCHANGE_MAP[t] || `NASDAQ:${t}`;
+      if (currentTvSymbol !== tvSym) {
+        initTradingViewWidget(tvSym);
+      }
+      const qs = new URLSearchParams({ ticker: t });
+      if (c) qs.set('contract', c);
+      document.getElementById('status-time').textContent = `Refreshing ${t}...`;
+      try {
+        const res = await fetch('/api/analyze?' + qs.toString());
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        renderAll(data);
+      } catch (e) {
+        document.getElementById('status-time').textContent = 'Error: ' + e.message;
+      }
+    }
+
+    document.getElementById('load-btn').addEventListener('click', fetchData);
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && e.target.tagName !== 'INPUT') {
+        e.preventDefault();
+        fetchData();
+      }
+    });
+
+    document.querySelectorAll('#quick-tickers .pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#quick-tickers .pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('ticker-input').value = btn.dataset.t;
+        initTradingViewWidget(btn.dataset.tv);
+        fetchData();
+      });
+    });
+
+    ['chk-kill', 'chk-t1', 'chk-t2', 'chk-t3'].forEach(id => {
+      document.getElementById(id).addEventListener('change', () => lastData && drawLevels(lastData));
+    });
+
+    document.getElementById('auto-btn').addEventListener('click', (e) => {
+      autoRefresh = !autoRefresh;
+      e.target.textContent = `Auto 15s: ${autoRefresh ? 'ON' : 'OFF'}`;
+      e.target.classList.toggle('on', autoRefresh);
+    });
+
+    // Start TradingView on initial load
+    initTradingViewWidget('AMEX:SPY');
+    fetchData();
+    timer = setInterval(() => { if (autoRefresh) fetchData(); }, 15000);
+  </script>
+</body>
+</html>

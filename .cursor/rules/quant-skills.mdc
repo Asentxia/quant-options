@@ -1,0 +1,28 @@
+---
+description: Institutional 53-skill Quantitative Options Suite, Financial Data, Quant ML & Risk Governance
+globs: "**/*"
+alwaysApply: true
+---
+
+# Quantitative Skills & Risk Governance (53 Synced Skills in `./skills/`)
+
+Your workspace includes **53** trading, quantitative, financial-data, macro, and ML skill modules in `skills/` (37 core quant modules + 16 synced Manus finance/data/ML skills) plus deterministic enforcement in `engine.py` and `risk_memory.py`:
+
+1. **Zero Hallucination on Derivatives:** All option pricing, IV, Greeks, GEX, spreads, and sizing MUST come from live feeds (`Moomoo` / `Unusual Whales`) or verified Python code in `engine.py` / `risk_memory.py`.
+2. **Hard Risk Caps (`risk_memory.py`):**
+   - Max risk per trade: **1.0% to 2.0%** of account equity (Quarter-Kelly ceiling).
+   - Daily cumulative drawdown stop: **-3.0%** triggers an immediate daily trading halt.
+   - Daily overtrading cap: **5 trades/day** max.
+   - Revenge-trading block: **10-minute mandatory cooldown** after any logged loss.
+3. **Execution Hygiene (Robinhood Limit Walking):**
+   - Never use market orders on options.
+   - Reject contracts with spread `> 5.0%` of mid (or `> $0.10` under `$2.00`).
+   - Start limit orders at NBBO mid, walk by `$0.01`, hard max slippage ceiling `1.5%`.
+4. **Core Skill Reference Paths (`skills/`):**
+   - Pricing & Vol: `skills/options-pricing`, `skills/volatility-modeling`
+   - Sizing & Exits: `skills/position-sizing`, `skills/kelly-criterion`, `skills/risk-management`, `skills/exit-strategies`
+   - Microstructure & Regimes: `skills/market-microstructure`, `skills/slippage-modeling`, `skills/regime-detection`, `skills/ohlcv-processing`
+   - Journaling & Tax: `skills/trade-journal`, `skills/wash-sale-detection`, `skills/portfolio-analytics`
+   - Master Playbooks & Mentors: `skills/options-and-systematic-trading-suite`, `skills/day-trading-investor-pro`, `skills/finance-pro-playbooks`, `skills/correlation-analysis`
+   - Market Data, Filings & Macro: `skills/financial-analysis`, `skills/stock-analysis`, `skills/data-api`, `skills/usfiscaldata`, `skills/birdeye-api`
+   - Quant ML & Large Data: `skills/huggingface-datasets`, `skills/stable-baselines3`, `skills/umap-learn`, `skills/vaex`, `skills/data-analysis`

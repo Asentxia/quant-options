@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "moomoo": {
+      "type": "stdio",
+      "command": "C:\\Users\\Benna\\AppData\\Roaming\\moomoo\\2.0\\OpenAPI\\moomooapp-mcp.exe",
+      "args": [],
+      "env": {
+        "OPENAPI_HOST_URL": "http://127.0.0.1:22222"
+      }
+    }
+  }
+}
