@@ -10,6 +10,9 @@ baseline_sha: "d9b3a7527c671bfa47711b97393a35c70a8d8197"
 local_branch: "manus/virtuoso-foundation"
 local_commit_or_patch:
   remediation_commit: "43b8b213d0adb9c170d25e6b4688e80e465a9305"
+  checkpoint_commit: "3cb8ea92df103c1351e0abab0fc04bd12d95aea5"
+  phase02_spec_commit: "433952a9449c4a2b5693f555c04708ffaf09ed07"
+  draft_pr: "https://github.com/Asentxia/quant-options/pull/1"
   patch_bundle: "/home/ubuntu/workspace/virtuoso-phase00-01.patch"
 approved_scope: "Phase 00 isolation/baseline + bounded Phase 01 adversarial audit, P0/P1 remediations, offline regression suite, skill curation, and governance/checkpoint artifacts. No Phase 02 execution, no remote push/merge, no live brokerage access, no spend."
 environment_lock_hash: "sha256:09d07fb581bfb5d24ac5a2bbfedca9aac17db71a431ca08203f494b1b57a2d1a"
@@ -66,10 +69,11 @@ assumptions_and_decisions:
   - "ADR-0001: Preserve working module layout while introducing centralized market_calendar.py, read-only broker guards, fail-closed risk states, and opt-in AI/cloud boundaries."
   - "Manus Project Skills remain empty; three minimal proposed skill drafts placed under docs/proposed_skills/ without activation."
 external_effects:
-  - "Zero remote git pushes, zero merges, zero PRs, zero GitHub setting changes, zero broker calls, zero external notifications, zero paid API/cloud spend."
+  - "Before owner authorization: zero remote git pushes, zero merges, zero PRs, zero GitHub setting changes, zero broker calls, zero external notifications, zero paid API/cloud spend."
+  - "Owner-authorized exception (2026-12-07): development branch manus/virtuoso-foundation pushed to origin and draft PR #1 opened against main; no merge, force-push, history rewrite or deployment."
 rollback_instructions: "git checkout main && git branch -D manus/virtuoso-foundation (original main remains untouched at d9b3a7527c671bfa47711b97393a35c70a8d8197)"
 next_proposed_task: "Phase 02 — Reproducible Data, Typed Schemas & Point-in-Time Storage; implementation specification at docs/DATA_CONTRACTS.md (gated on DeepSeek Harness validation and owner approval)."
-owner_approval: pending
+owner_approval: "provisional — Phase 00/01 approved pending independent DeepSeek Harness validation; Phase 02 implementation remains gated"
 ```
 
 ---
