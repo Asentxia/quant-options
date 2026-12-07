@@ -3,7 +3,7 @@
 **Baseline Audited:** `Asentxia/quant-options` branch `main` at `d9b3a7527c671bfa47711b97393a35c70a8d8197`  
 **Remediation Branch:** `manus/virtuoso-foundation` (local only; `main` untouched)  
 **Audit Method:** Direct line-by-line source inspection, offline `env -i` reproduction tests, official API documentation verification (SnapTrade, Moomoo OpenAPI, Unusual Whales), and automated regression verification.  
-**Independent Review Status:** Self-verified by the development agent with automated negative/regression tests; **no separate independent reviewer agent or human review has been performed yet**.
+**Independent Review Status:** DeepSeek Harness reported independent validation on 2026-12-07 (29/30 Windows tests passing; one SQLite connection lifecycle defect). The validation branch and `FINDINGS.md` were not visible in the remote repository at remediation time; the reported finding, direct source reproduction and fix are recorded below. Windows retest is requested after this remediation.
 
 ---
 
@@ -28,6 +28,8 @@
 | **H** | **P1** | Verification | Only 1 test file (6 tests); zero tests for core risk, AI router, calendar, engine, cockpit, or security | Confirmed in Source | **FIXED** (30 passing tests) |
 | **I** | **P1** | Reproducibility | Unpinned `requirements.txt` (`>=` ranges), no lockfile, undeclared optional deps (`google-genai`, `google-cloud-*`), no CI | Confirmed in Source | **PARTIAL** (`requirements.lock.txt` added; CI deferred to owner approval) |
 | **Q** | **P2** | Portability / Provenance | Hardcoded Windows user paths (`C:\Users\Benna\...`, `C:\dev\options-copilot\.env`), `Ask Manus` runtime string, and 30 Solana/crypto-contaminated skills + mislabeled Project Knowledge `DEEPSEEK-AUDIT.md` | Confirmed in Source | **FIXED** (code/strings) / **QUARANTINED** (skills) |
+| **FINDING-261207-01** | **P1** | Reliability / State | SQLite `with con:` commits but never closes; every diary call leaks 3 descriptors (db/WAL/SHM) | Reported by DeepSeek (29/30 Windows) & Reproduced | **FIXED** (6 lifecycle tests) |
+| **FINDING-261207-02** | **P2** | Quant / Pricing | Claimed arbitrary expiration clamping and incorrect European pricing | Investigated: not reproduced in runtime code | **REGISTERED** (Phase 03 acceptance requirements) |
 
 ---
 
@@ -137,3 +139,40 @@
   3. 30 of 54 top-level skills under `skills/` contain Solana/Birdeye/Raydium/AMM crypto code/references, 37 nested directories under `skills/options-and-systematic-trading-suite/skills/` are byte-identical duplicates, and 0 of 54 include a `LICENSE` file. Documented & quarantined in `docs/SKILLS_INVENTORY.md`.
   4. Project Knowledge file `DEEPSEEK-AUDIT.md` actually contains an unrelated Solana MEV / Pump.fun / Jito article rather than an options repository audit; no claims from it were relied upon.
   5. `engine.py` bar causality & quote quality: added finite checks, crossed-quote warning, `vwap_source` transparency (flagging `unavailable_spot_fallback`), and `bar_duration_seconds`/`timestamp_mode` support in `split_closed_and_forming()`. Note: Moomoo OpenD `09:35` RTH bar convention indicates close-timestamped bars; Phase 02 must empirically confirm against recorded raw Moomoo payloads across multiple timeframes.
+
+---
+
+## Independent Validation Findings (Phase 01 Final Remediation)
+
+### FINDING-261207-01 — P1 (SQLite Connection Lifecycle / Windows)
+
+- **Reported by:** DeepSeek Harness independent validation (owner-reported: 29/30 Windows tests passing, one SQLite connection lifecycle defect). The validation branch and `FINDINGS.md` were not present on the remote at remediation time; this entry is based on the reported defect description and direct source reproduction.
+- **File / Line (pre-fix `a4b8c8c`):** `risk_memory.py:144-206` (`_conn()` returned an open connection); call sites at `risk_memory.py:224,265,308,451,460` used `with _conn() as con:`. Python's SQLite connection context manager commits or rolls back but **does not close** the connection.
+- **Before reproduction (detached worktree at `a4b8c8c`, Linux `/proc/self/fd`):** `log_decision(...)` left **3 open `diary.db` descriptors** (database, `-wal`, `-shm`). On Windows, leaked handles can retain WAL/SHM locks and cause cleanup or subsequent-open failures.
+- **Remediation:**
+  - Added `_ClosingConnection(sqlite3.Connection)` whose `__exit__` preserves base commit/rollback semantics and closes in `finally`.
+  - Added `_connection()` context manager that commits on success, rolls back on any exception, and always closes.
+  - `_conn()` now closes the connection if schema initialization fails.
+  - All five internal call sites use `_connection()`; direct `_conn()` callers remain responsible for closing.
+  - Durability is preserved: `PRAGMA synchronous=NORMAL` is unchanged and asserted by test (no silent downgrade).
+- **After reproduction:** same probe leaves **0 open `diary.db` descriptors**.
+- **Verification:** `tests/test_phase01_sqlite_lifecycle.py` (6 tests) PASS; full suite 36/36 PASS under `env -i` on Linux.
+- **Remaining risk:** Windows retest requested from DeepSeek. The original DeepSeek regression test was not available in this workspace; an equivalent lifecycle suite was added and should be cross-checked against the independent test.
+
+### FINDING-261207-02 — P2 (Expiration Clamping / European Pricing Investigation)
+
+- **Claimed by:** DeepSeek Harness validation (as described by the owner).
+- **Investigation result: NOT REPRODUCED as a current runtime defect.** Exact evidence:
+  1. No runtime module imports `skills/options-pricing` or `black_scholes` (`grep` over all Python files: no runtime imports).
+  2. No `max(dte, 1)`, `max(days, 1)`, `max(expiry, 1)` or one-day clamp exists in `engine.py`, `broker_snaptrade.py`, `risk_memory.py`, `live_trigger_watch.py`, `causal_moves.py`, `watch.py`, `alert_daemon.py`, or `live_check.py`.
+  3. `engine.py:734` floors **remaining session minutes** at 5 for the 0DTE reachability display (`max(5.0, remaining_session_minutes(...))`), not the expiration timestamp; `engine.py:737` scales the expected move by `sqrt(rem_frac)`.
+  4. `engine.py:428-431` derives `implied_move` from the ATM call/put mid straddle; no Black-Scholes/European pricing model is used in runtime.
+  5. `skills/options-pricing/scripts/black_scholes.py` is explicitly European (line 142) and is a quarantined, non-imported skill; `skills/market-microstructure-traditional/scripts/market_maker_sim.py:150` uses `T = max(time_remaining, 0.001)` but is also quarantined/non-imported.
+  6. `broker_snaptrade.py:167` computes DTE with local `date.today()`; this is a timezone/session-date issue (already listed as a Phase 02 migration item), not an expiration clamp.
+- **Disposition:** Registered as **Phase 03 quantitative acceptance requirements**, not a Phase 01 code change:
+  - Instrument-specific exercise style (American for equity/ETF options; European for index options only where the product specification says so), sourced from `OptionContractReferenceV1`, never inferred from OCC symbols.
+  - Exact contract-specific expiration timestamps (including AM/PM settlement and early-close rules), with no arbitrary 0DTE one-day clamp.
+  - One documented year-fraction convention per model (e.g., ACT/365F calendar time vs trading-time), consistently applied and tested across DST, holidays and early closes.
+  - QuantLib reference cases for European and American pricing/Greeks, with predeclared tolerances and finite-difference cross-checks.
+  - Explicit test that a 0DTE contract uses the actual remaining session time and that expiration boundaries (last trading day, settlement time) are never rounded to a full day.
+- **Minor observation:** `engine.py:734`'s 5-minute floor should become explicit session-closed handling in Phase 03/06; it is a display/reachability concern, not a confirmed pricing defect.

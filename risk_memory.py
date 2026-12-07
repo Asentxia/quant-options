@@ -5,9 +5,10 @@ import math
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -141,69 +142,114 @@ def get_effective_account_equity(
     return info["equity"]
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """Connection that preserves transaction semantics and always closes.
+
+    Python's ``with sqlite3.connect(...) as con`` manages the transaction but
+    does not close the connection. This subclass commits or rolls back exactly
+    as the base class does, then closes in ``finally`` even when commit or
+    rollback raises. Direct callers of ``_conn()`` remain responsible for
+    closing; all internal call sites use ``_connection()`` below.
+    """
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def _conn() -> sqlite3.Connection:
+    """Open and initialize a diary connection, closing it if setup fails."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=5.0)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
-    con.execute("PRAGMA busy_timeout=5000")
-    con.execute("PRAGMA synchronous=NORMAL")
-    con.execute(
-        """
-        CREATE TABLE IF NOT EXISTS decisions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts_utc TEXT NOT NULL,
-            ts_mst TEXT NOT NULL,
-            day_mst TEXT NOT NULL,
-            day_et TEXT,
-            source TEXT NOT NULL,
-            ticker TEXT NOT NULL,
-            contract TEXT,
-            spot REAL,
-            vwap REAL,
-            verdict TEXT,
-            health_score INTEGER,
-            kill_price REAL,
-            why TEXT,
-            warnings_json TEXT
+    con = sqlite3.connect(DB_PATH, timeout=5.0, factory=_ClosingConnection)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA busy_timeout=5000")
+        # Preserve the existing durability setting; never silently downgrade.
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS decisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts_utc TEXT NOT NULL,
+                ts_mst TEXT NOT NULL,
+                day_mst TEXT NOT NULL,
+                day_et TEXT,
+                source TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                contract TEXT,
+                spot REAL,
+                vwap REAL,
+                verdict TEXT,
+                health_score INTEGER,
+                kill_price REAL,
+                why TEXT,
+                warnings_json TEXT
+            )
+            """
         )
-        """
-    )
-    con.execute(
-        """
-        CREATE TABLE IF NOT EXISTS trades (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts_utc TEXT NOT NULL,
-            day_mst TEXT NOT NULL,
-            day_et TEXT,
-            ticker TEXT NOT NULL,
-            contract TEXT NOT NULL,
-            action TEXT NOT NULL,
-            qty INTEGER NOT NULL,
-            price REAL NOT NULL,
-            pnl_usd REAL DEFAULT 0.0,
-            notes TEXT DEFAULT ''
+        con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts_utc TEXT NOT NULL,
+                day_mst TEXT NOT NULL,
+                day_et TEXT,
+                ticker TEXT NOT NULL,
+                contract TEXT NOT NULL,
+                action TEXT NOT NULL,
+                qty INTEGER NOT NULL,
+                price REAL NOT NULL,
+                pnl_usd REAL DEFAULT 0.0,
+                notes TEXT DEFAULT ''
+            )
+            """
         )
-        """
-    )
-    con.execute(
-        """
-        CREATE TABLE IF NOT EXISTS alert_log (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts_epoch REAL NOT NULL,
-            alert_key TEXT NOT NULL,
-            channel TEXT NOT NULL,
-            message TEXT NOT NULL
+        con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS alert_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts_epoch REAL NOT NULL,
+                alert_key TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                message TEXT NOT NULL
+            )
+            """
         )
-        """
-    )
-    # Backward-compatible schema migration for existing diary.db files
-    for tbl in ("decisions", "trades"):
-        cols = {row["name"] for row in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
-        if "day_et" not in cols:
-            con.execute(f"ALTER TABLE {tbl} ADD COLUMN day_et TEXT")
-    con.commit()
+        # Backward-compatible schema migration for existing diary.db files
+        for tbl in ("decisions", "trades"):
+            cols = {row["name"] for row in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            if "day_et" not in cols:
+                con.execute(f"ALTER TABLE {tbl} ADD COLUMN day_et TEXT")
+        con.commit()
+    except BaseException:
+        con.close()
+        raise
     return con
+
+
+@contextmanager
+def _connection() -> Iterator[sqlite3.Connection]:
+    """Yield a connection and guarantee commit/rollback plus closure.
+
+    Success commits; any exception rolls back and propagates. The connection
+    is closed in ``finally`` on every path, including commit/rollback errors
+    and initialization failures inside ``_conn()``.
+    """
+    con = _conn()
+    try:
+        yield con
+        con.commit()
+    except BaseException:
+        try:
+            con.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        con.close()
 
 
 def log_decision(
@@ -221,7 +267,7 @@ def log_decision(
     now_utc = datetime.now(timezone.utc)
     now_mst = now_utc.astimezone(TZ_MST)
     day_et = market_calendar.trading_day_et(now_utc)
-    with _conn() as con:
+    with _connection() as con:
         con.execute(
             """
             INSERT INTO decisions (ts_utc, ts_mst, day_mst, day_et, source, ticker, contract, spot, vwap, verdict, health_score, kill_price, why, warnings_json)
@@ -262,7 +308,7 @@ def log_trade(
     pnl = _finite_float(pnl_usd)
     if p is None or pnl is None:
         raise ValueError("price and pnl_usd must be finite numbers")
-    with _conn() as con:
+    with _connection() as con:
         con.execute(
             """
             INSERT INTO trades (ts_utc, day_mst, day_et, ticker, contract, action, qty, price, pnl_usd, notes)
@@ -305,7 +351,7 @@ def check_tilt_guardrails(
     today_et = market_calendar.trading_day_et(ref_utc)
 
     blocks: List[str] = []
-    with _conn() as con:
+    with _connection() as con:
         rows = con.execute(
             "SELECT * FROM trades WHERE COALESCE(day_et, day_mst) = ? ORDER BY id ASC",
             (today_et,),
@@ -448,7 +494,7 @@ def calculate_position_size(
 
 def was_alert_sent_recently(alert_key: str, cooldown_minutes: int = 45) -> bool:
     cutoff = datetime.now(timezone.utc).timestamp() - cooldown_minutes * 60
-    with _conn() as con:
+    with _connection() as con:
         row = con.execute(
             "SELECT 1 FROM alert_log WHERE alert_key = ? AND ts_epoch >= ? LIMIT 1",
             (alert_key, cutoff),
@@ -457,7 +503,7 @@ def was_alert_sent_recently(alert_key: str, cooldown_minutes: int = 45) -> bool:
 
 
 def record_alert(alert_key: str, channel: str, message: str) -> None:
-    with _conn() as con:
+    with _connection() as con:
         con.execute(
             "INSERT INTO alert_log (ts_epoch, alert_key, channel, message) VALUES (?, ?, ?, ?)",
             (datetime.now(timezone.utc).timestamp(), alert_key, channel, message),

@@ -1,7 +1,7 @@
 # Virtuoso — Phase 02 Data Contracts & Storage Implementation Specification
 
-**Status:** PROPOSED — Phase 02 production implementation remains gated on independent Phase 00/01 validation (DeepSeek Harness) and explicit owner approval. This document is a specification, not a claim of implemented capability.  
-**Version:** 0.1 (2026-12-07)  
+**Status:** PROPOSED — Phase 02 Step 1 (typed contracts and tests) is authorized. Storage and ingestion implementation remain gated on successful contract validation and resolution of the material decisions in §16. This document is a specification, not a claim of implemented capability.  
+**Version:** 0.2 (2026-12-07), reconciled with the owner-approved architecture decisions and DeepSeek Harness validation findings.  
 **Baseline:** `main` at `d9b3a7527c671bfa47711b97393a35c70a8d8197`; development branch `manus/virtuoso-foundation`.
 
 ---
@@ -137,6 +137,8 @@ If the reference record is missing, stale beyond policy, or conflicts with the s
 
 Expiry dates are calendar dates in America/New_York; expiration/settlement timing (AM/PM, last trading day, exercise cutoffs) is product-specific reference metadata, not derived from the symbol. DTE is computed from the exchange session date in America/New_York, never from local `date.today()`; the existing parser's local-date DTE is a Phase 02 migration item.
 
+**Approved pricing/time requirements (Phase 03 acceptance):** use exact contract-specific expiration timestamps, not a date rounded to a session close; use instrument-specific exercise style (American for equity/ETF options; European for index options only where the product specification says so) from `OptionContractReferenceV1`; apply one documented year-fraction convention per model (e.g., ACT/365F calendar time or trading time) consistently and test it across DST, holidays and early closes. **Never arbitrarily clamp a 0DTE expiration to one day.** QuantLib reference cases and finite-difference cross-checks must validate European and American prices/Greeks within predeclared tolerances. The `engine.py:734` five-minute remaining-session floor is a display/reachability concern to replace with explicit session-closed handling; it is not an expiration timestamp and is not a one-day clamp.
+
 ---
 
 ## 7. Quote Validation, Freshness and Synchronization
@@ -206,6 +208,7 @@ research_store/v1/
 - Migrations are additive, idempotent and checksummed; each migration is tested on a copy of a fixture database before use. No destructive migration without owner approval.
 - Backup uses SQLite's supported backup API or `VACUUM INTO` to a separate file, followed by `PRAGMA integrity_check` on the backup and a restore drill into a temporary database. An arbitrary copy of a live database is not an accepted backup.
 - Decision and alert records are immutable (new version on correction); alert delivery attempts are recorded separately and are idempotent by stable decision ID.
+- **Connection lifecycle (Phase 01 correction `FINDING-261207-01`):** `_conn()` opens and initializes a connection and closes it if initialization fails; `_connection()` commits on success, rolls back on any exception, and closes in `finally`; `_ClosingConnection.__exit__` preserves base commit/rollback semantics and closes after context exit. `PRAGMA synchronous=NORMAL` is preserved and asserted, not downgraded. Direct `_conn()` callers remain responsible for closing; internal call sites use `_connection()`.
 
 ---
 
@@ -292,10 +295,25 @@ Each step is a separate reviewable commit; existing modules remain the runtime p
 
 ---
 
-## 16. Open Questions for Owner Approval
+## 16. Decision Reconciliation (Approved vs Outstanding)
+
+### 16.1 Approved architectural decisions (2026-12-07)
+
+| Decision | Approved direction | Specification impact |
+| --- | --- | --- |
+| Storage | SQLite WAL + embedded DuckDB + partitioned Parquet | §9 and §10; DuckDB is the only proposed new runtime dependency; no cloud store. |
+| Pricing | Instrument-specific European/American models with QuantLib reference validation | §6.3; Phase 03 acceptance; no single European model applied to all US options. |
+| Market data | Provider-neutral modular ingestion | §11 adapter Protocols; no vendor SDK in the contract layer. |
+| Execution | Absolute prohibition on live and paper brokerage orders | R-10 and §11; no order method exists in any interface. |
+| Database lifecycle | Explicit connection ownership, closure and recovery | §10; Phase 01 `FINDING-261207-01` fix and lifecycle tests. |
+
+These decisions resolve the corresponding architecture direction; they do **not** approve freshness thresholds, licensing, retention, reference-data sources, CI activation or the initial universe.
+
+### 16.2 Outstanding decisions — owner approval required
 
 1. Approve the proposed freshness thresholds (underlying 5 s, options 10 s, cross-leg 1 s) or provide policy values before live use.
 2. Confirm research-store retention and the license scope for any future vendor data; no upload to cloud/LLM is approved.
 3. Confirm the authoritative source/licensing for `OptionContractReferenceV1` records (OCC/exchange product specs vs licensed vendor feed) before real metadata is imported.
-4. Confirm whether CI workflow activation (GitHub Actions) is approved for Phase 02; until then CI config remains uncommitted/disabled.
+4. Confirm whether CI workflow activation (GitHub Actions) is approved; until then CI config remains uncommitted/disabled.
 5. Confirm the initial universe (SPY/QQQ first) and whether Pytest/Hypothesis adoption is desired.
+6. Confirm the exact expiration/settlement timestamp convention per product family (including AM/PM settlement and early closes) before real pricing data is used; Phase 03 will encode and test the approved convention.
