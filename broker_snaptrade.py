@@ -220,15 +220,29 @@ def list_investment_accounts(client: Any = None) -> List[Dict[str, Any]]:
     resp = _call_with_backoff(lambda: st.account_information.list_all_user_accounts(timeout=DEFAULT_TIMEOUT))
     body = _as_dict(getattr(resp, "body", resp)) or {}
     results = (body.get("results") or body.get("accounts")) if isinstance(body, dict) else body
+    broker_by_conn: Dict[str, str] = {}
+    try:
+        conn_resp = _call_with_backoff(lambda: st.connections.list_brokerage_authorizations(timeout=DEFAULT_TIMEOUT))
+        for conn in _as_dict(getattr(conn_resp, "body", conn_resp)) or []:
+            broker_obj = conn.get("brokerage") or {}
+            broker_by_conn[str(conn.get("id"))] = broker_obj.get("display_name") or broker_obj.get("name") or "Broker"
+    except Exception:
+        pass
     out: List[Dict[str, Any]] = []
     for acct in results or []:
         raw_num = str(acct.get("number") or "")
         suffix = raw_num[-4:] if len(raw_num) >= 4 else raw_num
+        inst_name = (
+            acct.get("institution_name")
+            or acct.get("institution")
+            or broker_by_conn.get(str(acct.get("connection_id")))
+            or "Broker"
+        )
         out.append(
             {
                 "id": acct.get("id"),
                 "name": acct.get("display_name") or acct.get("name"),
-                "institution": acct.get("institution_name"),
+                "institution": inst_name,
                 "kind": acct.get("kind"),
                 "raw_type": acct.get("raw_type"),
                 "number_suffix": suffix,
@@ -572,12 +586,17 @@ def get_eod_fills(
                 for tx in rows or []:
                     inst = tx.get("instrument") or {}
                     sym = str(inst.get("symbol") or "") if isinstance(inst, dict) else ""
+                    tx_ts = tx.get("date") or tx.get("trade_date")
+                    priced_in = tx.get("priced_in")
+                    if isinstance(priced_in, dict):
+                        priced_in = priced_in.get("code")
                     transactions.append(
                         {
                             "account_id": aid,
                             "institution": inst_name,
                             "type": tx.get("type"),
-                            "trade_date": tx.get("trade_date"),
+                            "date": tx_ts,
+                            "trade_date": tx_ts,
                             "settlement_date": tx.get("settlement_date"),
                             "symbol": sym or None,
                             "option": parse_occ_symbol(sym) if sym else None,
@@ -585,7 +604,7 @@ def get_eod_fills(
                             "price": _to_float(tx.get("price")),
                             "amount": _to_float(tx.get("amount")),
                             "fee": _to_float(tx.get("fee")),
-                            "currency": tx.get("priced_in") or "USD",
+                            "currency": priced_in or "USD",
                         }
                     )
             except Exception as exc:
@@ -669,8 +688,10 @@ def get_equity_curve(client: Any = None) -> Dict[str, Any]:
         stats: Dict[str, Any] = {}
         if curve_points:
             curve_points.sort(key=lambda x: x["date"])
-            active_pts = [p for p in curve_points if p["value"] > 0]
-            calc_pts = active_pts or curve_points
+            # Ignore pre-funding dust (e.g., $1-$20 test deposits) so stats reflect the funded account.
+            latest_val = curve_points[-1]["value"]
+            funded_threshold = max(1000.0, latest_val * 0.01)
+            calc_pts = [p for p in curve_points if p["value"] >= funded_threshold] or curve_points
             vals = [p["value"] for p in calc_pts]
             peak = vals[0]
             max_dd_pct = 0.0
