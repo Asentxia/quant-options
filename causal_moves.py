@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 import pandas as pd
 import numpy as np
+
+import market_calendar
 
 
 def compute_squeeze_details(df5: pd.DataFrame, atr5: float) -> Dict[str, Any]:
@@ -147,6 +150,7 @@ def compute_thesis_health_score(
     side: str,
     now_mst_hour: int,
     now_mst_minute: int,
+    now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Calculate deterministic 100 -> 0 points Factor-Deduction Thesis Health Index."""
     score = 100
@@ -178,12 +182,20 @@ def compute_thesis_health_score(
     elif side == "PUT" and "Call-Heavy" in flow_bias:
         deduct(20, "Institutional flow is Call-Heavy (opposing put)")
 
-    # Rule 4: Theta decay lunch lull or late afternoon
-    hm = now_mst_hour * 60 + now_mst_minute
-    if 9 * 60 + 30 <= hm <= 11 * 60 + 30:
-        deduct(10, "0DTE Lunch Lull Window (09:30-11:30 MST): Elevated theta bleed")
-    elif hm >= 13 * 60:
-        deduct(15, "After 13:00 MST: Late session theta acceleration cliff")
+    # Rule 4: Theta decay lunch lull or late afternoon (America/New_York anchored when now_utc supplied)
+    if now_utc is not None:
+        lunch_active, lunch_label = market_calendar.is_lunch_lull_et(now_utc)
+        pin_active, pin_label = market_calendar.is_expiry_pin_window(now_utc)
+        if lunch_active:
+            deduct(10, f"0DTE Lunch Lull Window ({lunch_label}): Elevated theta bleed")
+        elif pin_active:
+            deduct(15, f"Late session theta cliff ({pin_label})")
+    else:
+        hm = now_mst_hour * 60 + now_mst_minute
+        if 9 * 60 + 30 <= hm <= 11 * 60 + 30:
+            deduct(10, "0DTE Lunch Lull Window (legacy MST fallback): Elevated theta bleed")
+        elif hm >= 13 * 60:
+            deduct(15, "Late session theta cliff (legacy MST fallback)")
 
     # Rule 5: Nearing Kill-Price (< 0.2% buffer)
     dist_kill_pct = abs(last_close - kill_price) / last_close * 100.0
@@ -226,7 +238,9 @@ def compute_robinhood_execution_guidance(
     if not parsed or not contract_audit or not contract_audit.get("quote"):
         return {
             "available": False,
-            "message": "Enter strike/side (e.g., '731C 0DTE') in Contract box to generate Robinhood Limit Walking Card."
+            "advisory_only": True,
+            "execution_authority": "human_only",
+            "message": "Enter strike/side (e.g., '731C 0DTE') in Contract box for manual liquidity reference."
         }
 
     q = contract_audit["quote"]
@@ -241,6 +255,8 @@ def compute_robinhood_execution_guidance(
 
     return {
         "available": True,
+        "advisory_only": True,
+        "execution_authority": "human_only",
         "contract": f"{parsed['strike']}{parsed['side'][0]} ({parsed['dte']} DTE)",
         "bid": round(bid, 2),
         "ask": round(ask, 2),

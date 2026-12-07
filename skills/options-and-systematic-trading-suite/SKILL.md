@@ -11,17 +11,22 @@ An end-to-end, production-grade quantitative trading and options analysis suite 
 
 ## 1. Core Operating Mandates
 
+0. **Human Execution Authority Only (Non-Negotiable — see `docs/AUTHORITY.md`)**:
+   - Virtuoso is a standalone read-only research and decision-support system.
+   - NEVER place, stage, route, modify, walk, cancel, sign, or settle live or paper brokerage orders.
+   - All sizing, slippage, and liquidity outputs are advisory reference calculations for human review only.
+   - If required inputs (such as verified account equity or quotes) are missing or stale, fail closed (`DATA_UNAVAILABLE` / `UNKNOWN`). Never assume `$10,000` default equity.
 1. **Zero Hallucination on Quotes & Derivatives**:
    - Option pricing, bid-ask spreads, implied volatility (IV), Greeks, and open interest must come exclusively from verified market feeds or explicit user input.
    - If market data is stale or missing, mark as `STALE / UNKNOWN`. Never guess contract premiums or Greeks.
 2. **Derivatives Over Equities**:
    - Never evaluate an option trade based solely on a 2D stock chart. Changes in Implied Volatility (Vega) and Dealer Gamma Exposure (GEX) frequently overpower underlying equity moves.
-3. **Execution Hygiene (Robinhood Limit Walking)**:
-   - Market orders on options are strictly prohibited.
-   - Limit orders must be pegged to the NBBO mid-price and walked by `$0.01` increments toward the natural side, never crossing a pre-calculated `1.5%` maximum spread slippage ceiling.
-4. **Hard Risk Governance**:
-   - Single-trade risk is strictly capped at `1.0% to 2.0%` of total portfolio equity.
-   - Cumulative daily drawdown stop is `3.0% to 4.0%` of account equity (triggers an immediate trading halt).
+3. **Liquidity & Slippage Reference (Manual Human Execution Only)**:
+   - Evaluate bid-ask spread hygiene (`<= 5.0%` of mid, or `<= $0.10` under `$2.00`) and compute NBBO mid and reference ceiling (`1.5%` spread drag benchmark) for manual human inspection only.
+   - Automated order submission, walking, or cancellation is strictly prohibited.
+4. **Hard Risk Governance (Advisory Deterministic Guardrails)**:
+   - Single-trade risk is strictly capped at `1.0% to 2.0%` of verified account equity (when equity is unavailable, sizing fails closed).
+   - Cumulative daily drawdown stop is `3.0% to 4.0%` of verified account equity (advisory halt).
 
 ---
 
@@ -38,7 +43,7 @@ This suite packages 37 specialized quantitative skills located in the `skills/` 
 - `market-microstructure-traditional/` & `market-microstructure/`: Order book dynamics, bid-ask spread decomposition, inventory risk, and adverse selection.
 - `slippage-modeling/`: Spread drag calculations, market impact estimation, and limit order fill modeling.
 - `liquidity-analysis/`: Top-of-book depth, turnover velocity, and volume-weighted execution.
-- `rl-execution/`: Reinforcement learning execution policies and optimal order routing.
+- `rl-execution/`: **[QUARANTINED — DO NOT USE FOR LIVE/PAPER EXECUTION]** Offline execution-routing research only; barred by `docs/AUTHORITY.md`.
 
 ### C. Risk Management, Sizing & Capital Preservation
 - `risk-management/`: Portfolio Value-at-Risk (VaR), Conditional VaR, drawdown throttling, and stress testing.
@@ -90,11 +95,11 @@ When reviewing an active position or market chart:
    - **Institutional Distribution**: Volume expansion on down bars, negative cumulative delta, structural break. (Action: Exit immediately).
 2. Calculate the **Factor-Deduction Health Score (100 -> 0 pts)** based on rule breaches.
 
-### Workflow 3: Robinhood Limit Order Walking Execution
-When formulating order execution:
-1. Submit initial limit order at the exact NBBO Mid-Price.
-2. If unfilled after 5 seconds, walk limit order by `$0.01` toward natural side.
-3. Enforce maximum slippage ceiling of `1.5%` of contract value. If still unfilled, cancel and walk away.
+### Workflow 3: Manual Liquidity & Slippage Reference Card (Advisory Only)
+When evaluating contract liquidity for human review (NO order placement, staging, modification, or cancellation):
+1. Display verified NBBO bid, ask, mid-price, and spread percentage.
+2. Compute deterministic reference limit benchmark (NBBO mid) and `1.5%` maximum spread-drag ceiling for offline/manual reference.
+3. Flag wide spreads (`> 5.0%` of mid or `> $0.10` sub-$2.00) as `RISK_BLOCKED` / advisory liquidity warnings. Any brokerage action is performed solely by the human owner outside Virtuoso.
 
 ---
 
@@ -120,8 +125,8 @@ Deliver analysis in this clean, structured format:
 - Hard Invalidation Stop: $... (Exit immediately if 15m candle closes past this level)
 - Modeled Reward-to-Risk: ...:1 (Minimum 1.5:1 required)
 
-## 4. Execution Guidance
-- Step 1: Submit Limit Order @ $... (Mid-Price). Wait 5 seconds.
-- Step 2: Walk by +$0.01 if unfilled.
-- Max Slippage Ceiling: $... (Do not cross beyond this price).
+## 4. Manual Liquidity Reference (Advisory Only — Human Execution Required)
+- Reference NBBO Mid: $...
+- Max Modeled Spread-Drag Ceiling (1.5%): $...
+- Authority Notice: Research reference only. No brokerage orders are staged, routed, modified, or canceled by Virtuoso.
 ```

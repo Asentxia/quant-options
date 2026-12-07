@@ -10,7 +10,9 @@ from typing import Any, Dict, List
 from zoneinfo import ZoneInfo
 
 from ai_router import get_smart_verdict
+from broker_snaptrade import get_positions_file_path
 from engine import analyze_ticker
+import market_calendar
 from notifier import send_alert
 from risk_memory import (
     calculate_position_size,
@@ -22,7 +24,7 @@ from risk_memory import (
 from uw_client import fetch_market_flow_candidates
 
 APP_DIR = Path(__file__).resolve().parent
-POS_FILE = APP_DIR / "positions.json"
+POS_FILE = get_positions_file_path()
 WATCH_FILE = APP_DIR / "watchlist.json"
 TZ_MST = ZoneInfo("America/Phoenix")
 
@@ -217,12 +219,9 @@ def sleep_until_next_closed_5m() -> None:
     time.sleep(wait)
 
 
-def is_market_hours_mst() -> bool:
-    now_mst = datetime.now(TZ_MST)
-    if now_mst.weekday() >= 5:
-        return False
-    hm = now_mst.hour * 60 + now_mst.minute
-    return 7 * 60 + 30 <= hm <= 14 * 60 + 5
+def is_market_hours_mst(now_utc: datetime | None = None) -> bool:
+    """Check US regular options trading hours in America/New_York (DST, holiday & early-close aware)."""
+    return market_calendar.is_regular_market_hours(dt_utc=now_utc, grace_minutes_after_close=5)
 
 
 def main() -> None:
@@ -240,7 +239,7 @@ def main() -> None:
         print(f"=== Pass Complete | Bodyguard Alerts: {len(bg)} | Hunter A+ Setups: {len(ht)} ===")
         return
 
-    print("=== Alert Daemon Started (Wakes 6s after every closed 5m bar, 7:30-14:00 MST) ===")
+    print("=== Alert Daemon Started (Wakes 6s after every closed 5m bar during NYSE America/New_York RTH) ===")
     while True:
         if is_market_hours_mst():
             run_bodyguard(send_push=send_push)

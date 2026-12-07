@@ -18,8 +18,10 @@ Sends instant alerts via ntfy.sh + Windows desktop toast/beep. Auto-stops at 14:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +30,8 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine
+import broker_snaptrade
+import market_calendar
 import news_feed
 import notifier
 import uw_client
@@ -40,41 +44,48 @@ STATE_FILE = BASE / "trigger_watch_state.json"
 POLL_SECONDS = 15
 WHALE_SCAN_EVERY_SEC = 180
 
-BODYGUARD_POSITIONS = [
-    {
-        "sym": "ANT",
-        "moomoo_code": "US.ANT",
-        "contract": "124C 7DTE",
-        "label": "ANT 12/11 $124C",
-        "warn_below": 120.00,     # UW $120 Put Wall test
-        "kill_below": 118.30,     # True Structural Floor (below $118.98 Gamma Flip & $118.59 VWAP)
-        "breakout_above": 121.86, # Reclaim UW Gamma Flip -> back to Intact
-        "trim_above": 124.00,     # Lock profit into $125 Call Wall before weekend theta
-        "exec_note": "Use LIMIT at Mid, walk -$0.01 (never market).",
-    },
-    {
-        "sym": "SPOT",
-        "moomoo_code": "US.SPOT",
-        "contract": "635C 7DTE",
-        "label": "SPOT 12/11 $635C",
-        "warn_below": 635.00,     # UW $635 Magnet + VWAP loss
-        "kill_below": 632.65,     # UW Gamma Flip ($632.65) + Engine Kill ($633.16)
-        "breakout_above": 641.33, # Breaks consolidation -> Intact
-        "trim_above": 647.50,     # Into $650 Call Wall
-        "exec_note": "WIDE SPREAD (~18%)! LIMIT ONLY starting at NBBO Mid, walk -$0.05 slowly!",
-    },
-    {
-        "sym": "BE",
-        "moomoo_code": "US.BE",
-        "contract": "235C 7DTE",
-        "label": "BE 12/11 $235C",
-        "warn_below": 215.68,     # Tight support just above $215.24 VWAP
-        "kill_below": 214.80,     # True Structural Floor (below VWAP $215.24 & $215 Put Wall)
-        "breakout_above": 219.00, # Bounce into $219-$220 Call Wall -> gift exit before -28% wknd theta!
-        "trim_above": 220.00,     # UW $220 Call Wall -> Exit/Trim zone!
-        "exec_note": "Tight spread (~3%). Use LIMIT at Mid, walk -$0.01 (never market).",
-    },
-]
+def load_bodyguard_positions(path: Path | None = None) -> List[Dict[str, Any]]:
+    """Load private local bodyguard positions from configured JSON file (never hardcoded in source)."""
+    target = path
+    if target is None:
+        env_p = os.getenv("VIRTUOSO_BODYGUARD_POSITIONS_FILE", "").strip()
+        target = Path(env_p) if env_p else broker_snaptrade.get_positions_file_path()
+    if not target.exists():
+        return []
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("sym") or row.get("ticker") or "").upper().strip()
+        if not sym:
+            continue
+        if row.get("kill_below") is None and row.get("kill_price") is None:
+            continue
+        kill_below = float(row.get("kill_below") if row.get("kill_below") is not None else row["kill_price"])
+        warn_below = float(row.get("warn_below") if row.get("warn_below") is not None else kill_below * 1.005)
+        breakout_above = float(row.get("breakout_above") if row.get("breakout_above") is not None else warn_below * 1.01)
+        trim_above = float(row.get("trim_above") if row.get("trim_above") is not None else breakout_above * 1.02)
+        out.append({
+            "sym": sym,
+            "moomoo_code": str(row.get("moomoo_code") or f"US.{sym}"),
+            "contract": str(row.get("contract") or ""),
+            "label": str(row.get("label") or f"{sym} {row.get('contract', '')}".strip()),
+            "warn_below": warn_below,
+            "kill_below": kill_below,
+            "breakout_above": breakout_above,
+            "trim_above": trim_above,
+            "exec_note": str(row.get("exec_note") or "Manual reference only — verify NBBO spread before any human action."),
+        })
+    return out
+
+
+BODYGUARD_POSITIONS: List[Dict[str, Any]] = []
 
 
 def log(msg: str) -> None:
@@ -99,7 +110,18 @@ def load_state() -> Dict[str, Any]:
 
 def save_state(state: Dict[str, Any]) -> None:
     try:
-        STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{STATE_FILE.name}.", suffix=".tmp", dir=str(STATE_FILE.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(state, indent=2) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, STATE_FILE)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
     except Exception:
         pass
 
@@ -115,21 +137,26 @@ def desktop_alert(title: str, body: str, urgent: bool = True) -> None:
     except Exception:
         pass
 
-    safe_title = title.replace("'", " ").replace('"', " ").replace("\n", " ")[:100]
-    safe_body = body.replace("'", " ").replace('"', " ").replace("\n", " | ")[:240]
+    # Pass untrusted alert strings via environment variables, never interpolated into PowerShell source
+    safe_title = title.replace("\r", " ").replace("\n", " ")[:100]
+    safe_body = body.replace("\r", " ").replace("\n", " | ")[:240]
     ps_cmd = (
         "Add-Type -AssemblyName System.Windows.Forms; "
         "$n = New-Object System.Windows.Forms.NotifyIcon; "
         "$n.Icon = [System.Drawing.SystemIcons]::Information; "
-        "$n.BalloonTipTitle = '" + safe_title + "'; "
-        "$n.BalloonTipText = '" + safe_body + "'; "
+        "$n.BalloonTipTitle = $env:VIRTUOSO_TOAST_TITLE; "
+        "$n.BalloonTipText = $env:VIRTUOSO_TOAST_BODY; "
         "$n.Visible = $true; "
         "$n.ShowBalloonTip(8000); "
         "Start-Sleep -Seconds 9; $n.Dispose()"
     )
+    ps_env = os.environ.copy()
+    ps_env["VIRTUOSO_TOAST_TITLE"] = safe_title
+    ps_env["VIRTUOSO_TOAST_BODY"] = safe_body
     try:
         subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+            env=ps_env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -374,8 +401,14 @@ def scan_aplus_unusual_whales(state: Dict[str, Any]) -> None:
 
         # News sanity check (skip halts/offerings)
         try:
-            news = news_feed.fetch_live_news(tk, limit=3)
-            headlines = " ".join(str(n.get("title", "")).lower() for n in (news or []))
+            news = news_feed.fetch_live_news(tk)
+            if isinstance(news, dict):
+                if news.get("halt_flag"):
+                    continue
+                raw_headlines = news.get("headlines") or []
+            else:
+                raw_headlines = []
+            headlines = " ".join(str(n.get("title", "")).lower() for n in raw_headlines[:3] if isinstance(n, dict))
             if any(bad in headlines for bad in ("halted", "secondary offering", "bankruptcy", "delist")):
                 continue
         except Exception:
@@ -395,7 +428,7 @@ def scan_aplus_unusual_whales(state: Dict[str, Any]) -> None:
                 f"{tk} Spot: ${spot:.2f} | VWAP: ${vwap:.2f} ({'ABOVE' if last_c > vwap else 'BELOW'})\n"
                 f"Contract: {exp_s} ${strike} {otype} ({dte} DTE)\n"
                 f"Flow: ${prem/1e3:.0f}K ({ask_pct}% Ask) | Vol {vol:,} > OI {oi:,}\n"
-                f"Ask Manus for Kill-Price & limit ceiling before entering! (Filter alert, not financial advice; OI unconfirmed until tomorrow.)"
+                f"Verify deterministic Kill-Price & liquidity ceiling locally in Virtuoso before any manual decision. (Research filter alert only; OI unconfirmed until tomorrow.)"
             ),
             priority="urgent",
             tags="whale,fire",
@@ -405,31 +438,19 @@ def scan_aplus_unusual_whales(state: Dict[str, Any]) -> None:
 
 
 def main() -> None:
-    today_str = datetime.now(MST).strftime("%Y-%m-%d")
+    today_str = market_calendar.trading_day_et()
     state = load_state()
+    positions = load_bodyguard_positions()
 
-    log("=== PROFIT-PROTECTION BODYGUARD (SPOT + ANT + BE) + A+ WHALE RADAR LIVE ===")
-    fire_alert(
-        "BODYGUARD UPDATED: SPOT + ANT + BE + A+ Whale Radar",
-        (
-            "Closed 5m + 15m bars every 15s (1x warning per dip, zero spam):\n"
-            "- SPOT 635C: Warn < $635.00 | HARD CUT < $632.65 | Trim >= $647.50 (LIMIT ONLY!)\n"
-            "- ANT 124C: Warn < $120.00 | HARD CUT < $118.30 (below VWAP/Flip) | Trim >= $124.00\n"
-            "- BE 235C: Warn < $215.68 | HARD CUT < $214.80 | Gift Exit/Trim >= $219.00-$220.00\n"
-            "- UW Radar: Every 3m for $500K+ single-leg ask-side opening sweeps confirmed by VWAP."
-        ),
-        priority="default",
-        tags="shield,whale",
-    )
+    log(f"=== VIRTUOSO BODYGUARD ({len(positions)} tracked position(s)) + WHALE RADAR STARTED ===")
 
     last_whale_scan = 0.0
     while True:
-        now = datetime.now(MST)
-        if (now.hour, now.minute) >= (14, 5):
-            log("Market closed (14:05 MST). Stopping watcher cleanly.")
+        if market_calendar.is_past_market_close(grace_minutes_after_close=5):
+            log("US regular market closed (America/New_York calendar). Stopping watcher cleanly.")
             break
 
-        for pos in BODYGUARD_POSITIONS:
+        for pos in positions:
             try:
                 check_position(pos, today_str, state)
             except Exception as e:

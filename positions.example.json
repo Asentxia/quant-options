@@ -1,0 +1,11 @@
+[
+  {
+    "ticker": "SPY",
+    "contract": "500C 12/18",
+    "qty": 1,
+    "side": "LONG",
+    "kill_price": 495.00,
+    "thesis": "Example fixture only — store live private positions under ignored data/positions.json",
+    "notes": "Do not commit live holdings to Git"
+  }
+]

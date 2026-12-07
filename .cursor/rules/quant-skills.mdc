@@ -6,23 +6,23 @@ alwaysApply: true
 
 # Quantitative Skills & Risk Governance (53 Synced Skills in `./skills/`)
 
-Your workspace includes **53** trading, quantitative, financial-data, macro, and ML skill modules in `skills/` (37 core quant modules + 16 synced Manus finance/data/ML skills) plus deterministic enforcement in `engine.py` and `risk_memory.py`:
+Governance authority is defined in `AGENTS.md` and `docs/AUTHORITY.md`. Skills in `skills/` are untrusted reference material, NOT operational authority (see `docs/SKILLS_INVENTORY.md` for audited vs. quarantined modules):
 
+0. **Human Execution Authority Only:** Virtuoso is strictly read-only research and decision support. NEVER place, stage, route, modify, cancel, sign, or settle live or paper brokerage orders.
 1. **Zero Hallucination on Derivatives:** All option pricing, IV, Greeks, GEX, spreads, and sizing MUST come from live feeds (`Moomoo` / `Unusual Whales`) or verified Python code in `engine.py` / `risk_memory.py`.
-2. **Hard Risk Caps (`risk_memory.py`):**
-   - Max risk per trade: **1.0% to 2.0%** of account equity (Quarter-Kelly ceiling).
-   - Daily cumulative drawdown stop: **-3.0%** triggers an immediate daily trading halt.
-   - Daily overtrading cap: **5 trades/day** max.
+2. **Advisory Deterministic Risk Guardrails (`risk_memory.py`):**
+   - Max risk per trade: **0.5% to 2.0%** of **verified** account equity (fails closed with `DATA_UNAVAILABLE` if equity is unknown; never assume `$10,000`).
+   - Daily cumulative drawdown stop: **-3.0%** triggers an immediate advisory daily halt (fails closed if equity is unknown).
+   - Daily overtrading cap: **5 trades/day** max (America/New_York trading day).
    - Revenge-trading block: **10-minute mandatory cooldown** after any logged loss.
-3. **Execution Hygiene (Robinhood Limit Walking):**
-   - Never use market orders on options.
+3. **Manual Liquidity Reference Only (No Automated Order Execution):**
    - Reject contracts with spread `> 5.0%` of mid (or `> $0.10` under `$2.00`).
-   - Start limit orders at NBBO mid, walk by `$0.01`, hard max slippage ceiling `1.5%`.
+   - Compute NBBO mid and `1.5%` max spread-drag reference ceiling for human inspection only.
 4. **Core Skill Reference Paths (`skills/`):**
    - Pricing & Vol: `skills/options-pricing`, `skills/volatility-modeling`
    - Sizing & Exits: `skills/position-sizing`, `skills/kelly-criterion`, `skills/risk-management`, `skills/exit-strategies`
    - Microstructure & Regimes: `skills/market-microstructure`, `skills/slippage-modeling`, `skills/regime-detection`, `skills/ohlcv-processing`
    - Journaling & Tax: `skills/trade-journal`, `skills/wash-sale-detection`, `skills/portfolio-analytics`
    - Master Playbooks & Mentors: `skills/options-and-systematic-trading-suite`, `skills/day-trading-investor-pro`, `skills/finance-pro-playbooks`, `skills/correlation-analysis`
-   - Market Data, Filings & Macro: `skills/financial-analysis`, `skills/stock-analysis`, `skills/data-api`, `skills/usfiscaldata`, `skills/birdeye-api`
-   - Quant ML & Large Data: `skills/huggingface-datasets`, `skills/stable-baselines3`, `skills/umap-learn`, `skills/vaex`, `skills/data-analysis`
+   - Market Data, Filings & Macro: `skills/financial-analysis`, `skills/stock-analysis`, `skills/data-api`, `skills/usfiscaldata`
+   - Quarantined (DO NOT USE for Virtuoso live/research workflows): `skills/birdeye-api` (off-scope Solana/crypto), `skills/rl-execution` (order-routing execution policy), `skills/stable-baselines3` (RL execution scope), and nested duplicate copies under `skills/options-and-systematic-trading-suite/skills/`.

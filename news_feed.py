@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import market_calendar
+
 TZ_MST = ZoneInfo("America/Phoenix")
 
 BULLISH_KW = [
@@ -117,13 +119,8 @@ def fetch_live_news(ticker: str) -> Dict[str, Any]:
     elif bull_hits > 0 and bear_hits > 0:
         sentiment = "Mixed"
 
-    # Macro time-window check (MST: 6:30 CPI/NFP, 8:00 ISM/UMich, 12:00/12:30 FOMC)
-    now_mst = datetime.now(TZ_MST)
-    hm = now_mst.hour * 60 + now_mst.minute
-    macro_window = None
-    for label, target_m in [("6:30 MST Macro (CPI/NFP)", 6 * 60 + 30), ("8:00 MST Data (ISM/Sent)", 8 * 60), ("12:00 MST FOMC", 12 * 60), ("12:30 MST Powell", 12 * 60 + 30)]:
-        if abs(hm - target_m) <= 15:
-            macro_window = f"BLOCK WINDOW: Within 15m of {label}"
+    # Macro time-window check anchored to America/New_York (handles EST/EDT DST)
+    macro_window = market_calendar.active_macro_window()
 
     top_headline = top[0]["title"] if top else "No breaking ticker headlines found."
     top_age = f" ({top[0]['age_hours']}h ago)" if (top and top[0]["age_hours"] is not None) else ""
