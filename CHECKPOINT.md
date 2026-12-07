@@ -68,7 +68,7 @@ assumptions_and_decisions:
 external_effects:
   - "Zero remote git pushes, zero merges, zero PRs, zero GitHub setting changes, zero broker calls, zero external notifications, zero paid API/cloud spend."
 rollback_instructions: "git checkout main && git branch -D manus/virtuoso-foundation (original main remains untouched at d9b3a7527c671bfa47711b97393a35c70a8d8197)"
-next_proposed_task: "Phase 02 — Reproducible Data, Typed Schemas & Point-in-Time Storage (Pydantic/dataclass versioned contracts, DuckDB/Parquet immutable snapshots, OPRA symbol/multiplier/settlement/expiry parser, quote quality & publication-timestamp joins, and deterministic replay fixtures)."
+next_proposed_task: "Phase 02 — Reproducible Data, Typed Schemas & Point-in-Time Storage; implementation specification at docs/DATA_CONTRACTS.md (gated on DeepSeek Harness validation and owner approval)."
 owner_approval: pending
 ```
 
