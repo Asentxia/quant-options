@@ -219,7 +219,7 @@ def list_investment_accounts(client: Any = None) -> List[Dict[str, Any]]:
     st = client or build_client()
     resp = _call_with_backoff(lambda: st.account_information.list_all_user_accounts(timeout=DEFAULT_TIMEOUT))
     body = _as_dict(getattr(resp, "body", resp)) or {}
-    results = body.get("results") if isinstance(body, dict) else body
+    results = (body.get("results") or body.get("accounts")) if isinstance(body, dict) else body
     out: List[Dict[str, Any]] = []
     for acct in results or []:
         raw_num = str(acct.get("number") or "")
@@ -227,7 +227,7 @@ def list_investment_accounts(client: Any = None) -> List[Dict[str, Any]]:
         out.append(
             {
                 "id": acct.get("id"),
-                "name": acct.get("name"),
+                "name": acct.get("display_name") or acct.get("name"),
                 "institution": acct.get("institution_name"),
                 "kind": acct.get("kind"),
                 "raw_type": acct.get("raw_type"),
@@ -263,9 +263,16 @@ def normalize_balance_v2(raw_balance: Dict[str, Any]) -> Dict[str, Any]:
     def _money_view(obj: Any) -> Optional[Dict[str, Any]]:
         if obj is None:
             return None
+        if isinstance(obj, list):
+            if not obj:
+                return None
+            usd_first = next((x for x in obj if isinstance(x, dict) and (x.get("currency") == "USD" or (isinstance(x.get("currency"), dict) and x["currency"].get("code") == "USD"))), obj[0])
+            return _money_view(usd_first)
         if isinstance(obj, dict):
             cur = obj.get("currency")
             cur_code = cur.get("code") if isinstance(cur, dict) else cur
+            if "amount" not in obj:
+                return None
             return {"amount": _to_float(obj.get("amount")), "currency": cur_code or "USD"}
         return {"amount": _to_float(obj), "currency": "USD"}
 
@@ -340,8 +347,8 @@ def get_live_positions(client: Any = None) -> Dict[str, Any]:
                 )
             )
             body = _as_dict(getattr(resp, "body", resp))
-            if isinstance(body, dict) and "results" in body:
-                items = body["results"]
+            if isinstance(body, dict) and ("positions" in body or "results" in body):
+                items = body.get("positions") or body.get("results") or []
             elif isinstance(body, list):
                 items = body
             else:
@@ -367,7 +374,7 @@ def get_live_positions(client: Any = None) -> Dict[str, Any]:
                 sym = str(inst.get("symbol") or inst.get("ticker") or "")
                 occ_parsed = parse_occ_symbol(sym) if (kind == "option" or _OCC_RE.match(sym.upper())) else None
                 units = _to_float(p.get("units")) or 0.0
-                avg_price = _to_float(p.get("average_purchase_price"))
+                avg_price = _to_float(p.get("cost_basis") if p.get("cost_basis") is not None else p.get("average_purchase_price"))
                 cur_price = _to_float(p.get("price"))
                 open_pnl = _to_float(p.get("open_pnl"))
                 norm = {
@@ -621,7 +628,11 @@ def get_equity_curve(client: Any = None) -> Dict[str, Any]:
                 )
             )
             body = _as_dict(getattr(resp, "body", resp))
-            raw_pts = body if isinstance(body, list) else (body.get("data") or body.get("results") or [])
+            raw_pts = (
+                body
+                if isinstance(body, list)
+                else (body.get("history") or body.get("data") or body.get("results") or [])
+            )
             for pt in raw_pts:
                 if not isinstance(pt, dict):
                     continue
@@ -658,7 +669,9 @@ def get_equity_curve(client: Any = None) -> Dict[str, Any]:
         stats: Dict[str, Any] = {}
         if curve_points:
             curve_points.sort(key=lambda x: x["date"])
-            vals = [p["value"] for p in curve_points]
+            active_pts = [p for p in curve_points if p["value"] > 0]
+            calc_pts = active_pts or curve_points
+            vals = [p["value"] for p in calc_pts]
             peak = vals[0]
             max_dd_pct = 0.0
             for v in vals:
@@ -671,9 +684,9 @@ def get_equity_curve(client: Any = None) -> Dict[str, Any]:
             start_v, end_v = vals[0], vals[-1]
             change_pct = ((end_v - start_v) / start_v * 100.0) if start_v > 0 else None
             stats = {
-                "points": len(curve_points),
-                "start_date": curve_points[0]["date"],
-                "end_date": curve_points[-1]["date"],
+                "points": len(calc_pts),
+                "start_date": calc_pts[0]["date"],
+                "end_date": calc_pts[-1]["date"],
                 "start_value": round(start_v, 2),
                 "latest_value": round(end_v, 2),
                 "peak_value": round(max(vals), 2),

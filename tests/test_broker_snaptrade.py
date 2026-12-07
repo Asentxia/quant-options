@@ -45,6 +45,19 @@ class TestBrokerSnaptrade(unittest.TestCase):
         self.assertIsNone(norm["margin"])
         self.assertEqual(norm["data_freshness"], "REALTIME")
 
+    def test_normalize_balance_v2_live_robinhood_shape(self) -> None:
+        raw = {
+            "net_value": {"amount": "15888.4", "currency": "USD"},
+            "cash": [{"currency": "USD", "amount": "12788.56"}],
+            "buying_power": [{"currency": "USD", "amount": "12788.56", "basis": "margin"}],
+            "margin": {"loan_balances": []},
+            "data_freshness": {"as_of": "2026-12-03T16:55:38Z"},
+        }
+        norm = bs.normalize_balance_v2(raw)
+        self.assertEqual(norm["net_value"], {"amount": 15888.4, "currency": "USD"})
+        self.assertEqual(norm["buying_power"], {"amount": 12788.56, "currency": "USD"})
+        self.assertIsNone(norm["margin"])
+
     def test_merge_positions_preserves_kill_price_and_thesis(self) -> None:
         existing = [
             {
