@@ -1,7 +1,1 @@
-[
-  {"ticker": "SPY", "contract": "731C 0DTE", "qty": 2},
-  {"ticker": "SPY", "contract": "733C 0DTE", "qty": 5},
-  {"ticker": "SPOT", "contract": "635C 7DTE", "qty": 1},
-  {"ticker": "ANT", "contract": "124C 7DTE", "qty": 1},
-  {"ticker": "BE", "contract": "235C 7DTE", "qty": 1}
-]
+[]
