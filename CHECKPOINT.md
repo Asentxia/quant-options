@@ -15,7 +15,7 @@ local_commit_or_patch:
   phase01_correction_commit: "1860c331f9b85ad348d720fe699e8d97ce57a01f"
   phase02_step1_commit: "1dc38cc44e59d734f57c2825c583d1666da9d792"
   draft_pr: "https://github.com/Asentxia/quant-options/pull/1"
-  phase02_draft_pr: "pending creation after push"
+  phase02_draft_pr: "https://github.com/Asentxia/quant-options/pull/2"
   patch_bundle: "/home/ubuntu/workspace/virtuoso-phase00-01.patch"
 approved_scope: "Phase 00 isolation/baseline + bounded Phase 01 adversarial audit, P0/P1 remediations, final SQLite lifecycle correction, offline regression suite, skill curation, and governance/checkpoint artifacts. Phase 02 Step 1 (typed contracts and tests) authorized; storage/ingestion gated on contract validation and material decisions. No merge, no live brokerage access, no spend."
 environment_lock_hash: "sha256:09d07fb581bfb5d24ac5a2bbfedca9aac17db71a431ca08203f494b1b57a2d1a"
