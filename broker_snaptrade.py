@@ -16,6 +16,7 @@ import json
 import os
 import random
 import re
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
@@ -28,13 +29,88 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-POSITIONS_FILE = BASE_DIR / "positions.json"
+POSITIONS_FILE = Path(os.getenv("VIRTUOSO_POSITIONS_FILE", str(BASE_DIR / "data" / "positions.json")))
 DEFAULT_TIMEOUT = (4.0, 15.0)
 MAX_RETRIES = 3
 
 T = TypeVar("T")
 
 _OCC_RE = re.compile(r"^\s*([A-Z0-9.\-]{1,6})\s*(\d{2})(\d{2})(\d{2})([CP])(\d{8})\s*$")
+
+_ALLOWED_ACCOUNT_INFO_METHODS = frozenset({
+    "list_all_user_accounts",
+    "get_account_balances_v2",
+    "get_all_account_positions",
+    "get_all_account_recent_orders",
+    "get_all_account_orders",
+    "get_account_transactions",
+})
+_ALLOWED_CONNECTION_METHODS = frozenset({"list_brokerage_authorizations"})
+_ALLOWED_API_STATUS_METHODS = frozenset({"check"})
+
+
+class _ReadOnlyNamespaceProxy:
+    """Allowlist proxy permitting only verified read-only SDK methods."""
+
+    def __init__(self, target: Any, allowed_methods: frozenset[str], namespace: str) -> None:
+        self._target = target
+        self._allowed = allowed_methods
+        self._namespace = namespace
+
+    def __getattr__(self, name: str) -> Any:
+        if name not in self._allowed:
+            raise PermissionError(
+                f"Blocked non-read-only SnapTrade call '{self._namespace}.{name}'. Virtuoso is strictly read-only."
+            )
+        return getattr(self._target, name)
+
+
+class ReadOnlySnapTradeClient:
+    """Defense-in-depth wrapper blocking `.trading` and all mutating SnapTrade endpoints."""
+
+    def __init__(self, sdk_client: Any) -> None:
+        self._sdk = sdk_client
+        self.account_information = _ReadOnlyNamespaceProxy(
+            sdk_client.account_information, _ALLOWED_ACCOUNT_INFO_METHODS, "account_information"
+        )
+        self.connections = _ReadOnlyNamespaceProxy(
+            sdk_client.connections, _ALLOWED_CONNECTION_METHODS, "connections"
+        )
+        self.api_status = _ReadOnlyNamespaceProxy(
+            sdk_client.api_status, _ALLOWED_API_STATUS_METHODS, "api_status"
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        raise PermissionError(
+            f"Blocked SnapTrade namespace '{name}'. Virtuoso is strictly read-only and forbids trading/mutations."
+        )
+
+
+def get_positions_file_path() -> Path:
+    """Resolve private local positions state path (prefers env var, then ignored data/positions.json)."""
+    env_path = os.getenv("VIRTUOSO_POSITIONS_FILE", "").strip()
+    if env_path:
+        return Path(env_path)
+    return BASE_DIR / "data" / "positions.json"
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(serialized)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 class SnapTradeConfigError(RuntimeError):
@@ -118,16 +194,17 @@ def build_client() -> Any:
     consumer_key = os.getenv("SNAPTRADE_CONSUMER_KEY", "").strip()
     if not client_id or not consumer_key:
         raise SnapTradeConfigError(
-            "SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY must be set in C:\\dev\\options-copilot\\.env"
+            "SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY must be set in local .env or environment variables."
         )
     from snaptrade_client import SnapTrade, SnapTradeAuth
 
-    return SnapTrade(
+    sdk_client = SnapTrade(
         auth=SnapTradeAuth.personal_api_key(
             client_id=client_id,
             consumer_key=consumer_key,
         )
     )
+    return ReadOnlySnapTradeClient(sdk_client)
 
 
 def _call_with_backoff(fn: Callable[[], T], max_retries: int = MAX_RETRIES) -> T:
@@ -471,11 +548,12 @@ def merge_positions_preserving_rules(
 
 
 def sync_positions_file(
-    path: Path = POSITIONS_FILE,
+    path: Optional[Path] = None,
     dry_run: bool = False,
     client: Any = None,
 ) -> Dict[str, Any]:
     """Pull live option positions and update positions.json safely (preserving kill_price/targets)."""
+    target_path = Path(path) if path is not None else get_positions_file_path()
     live = get_live_positions(client=client)
     if live["partial_failure"] and live["option_count"] == 0:
         return {
@@ -485,20 +563,49 @@ def sync_positions_file(
         }
 
     existing: List[Dict[str, Any]] = []
-    if path.exists():
+    if target_path.exists():
         try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
+            raw_existing = json.loads(target_path.read_text(encoding="utf-8"))
+            if isinstance(raw_existing, list):
+                existing = raw_existing
         except Exception:
             existing = []
 
     merged = merge_positions_preserving_rules(existing, live["options"])
+
+    # Preserve prior positions belonging to brokers that failed during partial sync
+    preserved_stale_count = 0
+    if live["partial_failure"] and live.get("errors"):
+        failed_brokers: Dict[str, str] = {}
+        for err in live["errors"]:
+            inst = str(err.get("institution") or "").strip().lower()
+            if inst:
+                failed_brokers[inst] = str(err.get("error") or "partial_sync_failure")
+        merged_keys = {
+            (str(r.get("broker") or "").strip().lower(), str(r.get("ticker") or "").upper(), str(r.get("contract") or "").upper())
+            for r in merged
+        }
+        for prior in existing:
+            prior_broker = str(prior.get("broker") or "").strip().lower()
+            if prior_broker and prior_broker in failed_brokers:
+                key = (prior_broker, str(prior.get("ticker") or "").upper(), str(prior.get("contract") or "").upper())
+                if key not in merged_keys:
+                    stale_copy = dict(prior)
+                    stale_copy["sync_status"] = "stale_partial_failure"
+                    stale_copy["sync_error"] = failed_brokers[prior_broker]
+                    merged.append(stale_copy)
+                    merged_keys.add(key)
+                    preserved_stale_count += 1
+
     if not dry_run:
-        path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_json(target_path, merged)
 
     return {
         "updated": not dry_run,
         "dry_run": dry_run,
+        "path": str(target_path),
         "option_count": len(merged),
+        "preserved_stale_count": preserved_stale_count,
         "positions": merged,
         "errors": live["errors"],
     }

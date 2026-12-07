@@ -17,20 +17,36 @@ from dotenv import load_dotenv
 from news_feed import fetch_live_news
 from uw_client import fetch_uw_intelligence
 from causal_moves import compute_squeeze_details, classify_move_action, compute_robinhood_execution_guidance
+import market_calendar
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 MOOMOO_CLI = os.getenv(
     "MOOMOO_CLI_PATH",
-    r"C:\Users\Benna\AppData\Roaming\moomoo\2.0\OpenAPI\moomooapp-cli.exe",
+    "moomooapp-cli",
 )
 OPENAPI_HOST_URL = os.getenv("OPENAPI_HOST_URL", "http://127.0.0.1:22222")
 
 TZ_ET = ZoneInfo("America/New_York")
 TZ_MST = ZoneInfo("America/Phoenix")
 
+# Strictly read-only Moomoo CLI command allowlist (blocks any trade/order/cancel/modify verbs)
+READ_ONLY_MOOMOO_COMMANDS = frozenset({
+    "get-security-snapshot",
+    "request-history-kl",
+    "get-option-expiration-date",
+    "get-option-chain",
+    "get-acc-list",
+    "get-market-state",
+})
+
 
 def run_moomoo(args: List[str], timeout: int = 20) -> Dict[str, Any]:
+    if not args or args[0] not in READ_ONLY_MOOMOO_COMMANDS:
+        verb = args[0] if args else "<empty>"
+        raise PermissionError(
+            f"Blocked non-allowlisted Moomoo CLI command {verb!r}. Virtuoso enforces strictly read-only access."
+        )
     env = os.environ.copy()
     env["OPENAPI_HOST_URL"] = OPENAPI_HOST_URL
     cmd = [MOOMOO_CLI, *args]
@@ -123,11 +139,24 @@ def fetch_klines(
     return df
 
 
-def split_closed_and_forming(df: pd.DataFrame, now_ts: float) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
+def split_closed_and_forming(
+    df: pd.DataFrame,
+    now_ts: float,
+    bar_duration_seconds: int = 0,
+    timestamp_mode: str = "close",
+) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
     if df.empty:
         return df, None
-    closed = df[df["timestamp"] <= now_ts].copy().reset_index(drop=True)
-    forming_df = df[df["timestamp"] > now_ts]
+    finite_mask = np.isfinite(df["timestamp"]) & np.isfinite(df["open"]) & np.isfinite(df["high"]) & np.isfinite(df["low"]) & np.isfinite(df["close"])
+    clean = df[finite_mask]
+    if clean.empty:
+        return clean.copy().reset_index(drop=True), None
+    if timestamp_mode == "open" and bar_duration_seconds > 0:
+        bar_end = clean["timestamp"] + float(bar_duration_seconds)
+    else:
+        bar_end = clean["timestamp"]
+    closed = clean[bar_end <= now_ts].copy().reset_index(drop=True)
+    forming_df = clean[bar_end > now_ts]
     forming = None
     if not forming_df.empty:
         row = forming_df.iloc[-1]
@@ -519,9 +548,18 @@ def analyze_ticker(
     spy_snap = snaps[1]["basic"] if len(snaps) > 1 else snap
 
     spot = float(snap["cur_price"])
+    if not math.isfinite(spot) or spot <= 0:
+        raise ValueError(f"Invalid or non-finite spot price for {symbol}: {spot!r}")
     bid = float(snap.get("bid_price", spot))
     ask = float(snap.get("ask_price", spot))
     pdc = float(snap.get("last_close_price", spot))
+    quote_quality_issues: List[str] = []
+    if not (math.isfinite(bid) and math.isfinite(ask)):
+        quote_quality_issues.append("DATA QUALITY: Underlying bid/ask quote contains non-finite values.")
+        bid = spot
+        ask = spot
+    elif bid > 0 and ask > 0 and bid > ask:
+        quote_quality_issues.append(f"DATA QUALITY: Crossed underlying quote detected (bid ${bid:.2f} > ask ${ask:.2f}).")
     day_chg_pct = round((spot - pdc) / pdc * 100.0, 2) if pdc > 0 else 0.0
     spy_pdc = float(spy_snap.get("last_close_price", spy_snap["cur_price"]))
     spy_chg_pct = round((float(spy_snap["cur_price"]) - spy_pdc) / spy_pdc * 100.0, 2) if spy_pdc > 0 else 0.0
@@ -560,8 +598,14 @@ def analyze_ticker(
     vwap_series_today, vwap_std = compute_session_vwap_with_bands(df5_today_rth)
     if not vwap_series_today.empty and not math.isnan(float(vwap_series_today.iloc[-1])):
         session_vwap = round(float(vwap_series_today.iloc[-1]), 2)
+        vwap_source = "rth_5m_bars"
+    elif moomoo_vwap and math.isfinite(moomoo_vwap) and moomoo_vwap > 0:
+        session_vwap = round(moomoo_vwap, 2)
+        vwap_source = "moomoo_avg_price"
     else:
-        session_vwap = round(moomoo_vwap, 2) if moomoo_vwap else round(spot, 2)
+        session_vwap = round(spot, 2)
+        vwap_source = "unavailable_spot_fallback"
+        quote_quality_issues.append("DATA QUALITY: Session VWAP unavailable from RTH bars/feed; temporarily displaying spot reference.")
 
     vwap_upper_1s = round(session_vwap + vwap_std, 2) if vwap_std else None
     vwap_lower_1s = round(session_vwap - vwap_std, 2) if vwap_std else None
@@ -686,10 +730,10 @@ def analyze_ticker(
         dist_atr = round(abs(dist_to_strike) / atr15, 2) if atr15 > 0 else None
         implied_move = gex.get("implied_move")
 
-        # Remaining session time scaling for 0DTE reachability
-        close_et = now_et.replace(hour=16, minute=0, second=0, microsecond=0)
-        rem_mins = max(5.0, (close_et - now_et).total_seconds() / 60.0)
-        rem_frac = min(1.0, rem_mins / 390.0)
+        # Remaining session time scaling for 0DTE reachability (early-close aware in America/New_York)
+        rem_mins = max(5.0, market_calendar.remaining_session_minutes(now_utc))
+        tot_mins = max(60.0, market_calendar.total_session_minutes(now_utc))
+        rem_frac = min(1.0, rem_mins / tot_mins)
         rem_expected = round(implied_move * math.sqrt(rem_frac), 2) if (implied_move and parsed["dte"] == 0) else implied_move
 
         is_itm = (parsed["side"] == "CALL" and spot >= target_strike) or (parsed["side"] == "PUT" and spot <= target_strike)
@@ -719,7 +763,7 @@ def analyze_ticker(
         }
 
     # Guardrails & Flow Divergence
-    warnings: List[str] = []
+    warnings: List[str] = list(quote_quality_issues)
     if is_suspended:
         warnings.append("HALT / SUSPENDED: Exchange halt detected!")
     if news.get("macro_window"):
@@ -739,12 +783,13 @@ def analyze_ticker(
     if side == "PUT" and news.get("fresh_bullish_catalyst"):
         warnings.append("FRESH BULLISH CATALYST RULE (<1 session old): Block shorts until confirmed CHOCH + failed retest.")
 
-    mst_hm = now_mst.hour * 60 + now_mst.minute
-    lunch_lull = (parsed is None or parsed["dte"] == 0) and (9 * 60 + 30 <= mst_hm <= 11 * 60 + 30)
+    lunch_active, lunch_label = market_calendar.is_lunch_lull_et(now_utc)
+    lunch_lull = (parsed is None or parsed["dte"] == 0) and lunch_active
     if lunch_lull:
-        warnings.append("0DTE LUNCH LULL (9:30-11:30 MST): High theta bleed / chop window.")
-    if parsed and parsed["dte"] == 0 and mst_hm >= 13 * 60 and abs(spot - parsed["strike"]) <= 0.25 * atr15:
-        warnings.append("EXPIRY PIN / EXERCISE RISK (After 13:00 MST within 0.25 ATR of strike).")
+        warnings.append(f"0DTE LUNCH LULL ({lunch_label}): High theta bleed / chop window.")
+    pin_active, pin_label = market_calendar.is_expiry_pin_window(now_utc)
+    if parsed and parsed["dte"] == 0 and pin_active and abs(spot - parsed["strike"]) <= 0.25 * atr15:
+        warnings.append(f"EXPIRY PIN / EXERCISE RISK ({pin_label} within 0.25 ATR of strike).")
 
     if contract_audit:
         if contract_audit["lottery_otm_flag"]:
@@ -970,6 +1015,12 @@ def analyze_ticker(
         "options_gex": gex,
         "contract_audit": contract_audit,
         "guardrail_warnings": warnings,
+        "data_quality": {
+            "vwap_source": vwap_source,
+            "quote_issues": quote_quality_issues,
+            "calendar_tz": "America/New_York",
+            "display_tz": "America/Phoenix",
+        },
         "levels": levels,
     }
 
@@ -987,7 +1038,7 @@ def analyze_ticker(
 
         candles, ema9_pts, ema21_pts, vwap_pts, vol_pts = [], [], [], [], []
         for idx_r, row in tail5.iterrows():
-            t_disp = int(row["timestamp"]) - 7 * 3600
+            t_disp = market_calendar.utc_to_phoenix_chart_ts(float(row["timestamp"]))
             is_up = float(row["close"]) >= float(row["open"])
             vol_expand = float(row["volume"]) > float(vma_all[idx_r])
             candles.append({"time": t_disp, "open": round(float(row["open"]), 2), "high": round(float(row["high"]), 2), "low": round(float(row["low"]), 2), "close": round(float(row["close"]), 2)})
@@ -997,7 +1048,7 @@ def analyze_ticker(
                 vwap_pts.append({"time": t_disp, "value": round(float(vwap_vals[idx_r]), 2)})
             vol_pts.append({"time": t_disp, "value": int(row["volume"]), "color": "rgba(16,185,129,0.85)" if (is_up and vol_expand) else "rgba(16,185,129,0.35)" if is_up else "rgba(244,63,94,0.85)" if vol_expand else "rgba(244,63,94,0.35)"})
         if forming_5m:
-            t_disp = int(forming_5m["timestamp"]) - 7 * 3600
+            t_disp = market_calendar.utc_to_phoenix_chart_ts(float(forming_5m["timestamp"]))
             if not candles or candles[-1]["time"] < t_disp:
                 candles.append({"time": t_disp, "open": round(forming_5m["open"], 2), "high": round(forming_5m["high"], 2), "low": round(forming_5m["low"], 2), "close": round(forming_5m["close"], 2)})
         result["chart"] = {"candles_5m": candles, "ema9": ema9_pts, "ema21": ema21_pts, "vwap": vwap_pts, "volume": vol_pts}

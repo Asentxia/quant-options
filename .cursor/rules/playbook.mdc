@@ -10,7 +10,7 @@ alwaysApply: true
 2. **Strict Decision Hierarchy (Conflict Resolution Order)**:
    `News / Catalysts` -> `Price, Structure & Session VWAP` -> `GEX Walls & Gamma Flip` -> `Tier 2/3 Levels & Hand-Drawn Lines` -> `Options Flow` -> `Indicators`
 3. **News First, Every Time**:
-   - Check breaking headlines, halts/LULD pauses, earnings (flag 5 sessions ahead), and macro releases (CPI/NFP 6:30 MST; FOMC 12:00 MST, presser 12:30 MST; 15-min block-window warning before/after) before any chart read or state change.
+   - Check breaking headlines, halts/LULD pauses, earnings (flag 5 sessions ahead), and macro releases anchored to **America/New_York** (`08:30 ET` CPI/NFP, `10:00 ET` ISM/Sent, `14:00 ET` FOMC, `14:30 ET` presser; ±15-min block-window warning; displays automatically in Phoenix MST across EST/EDT DST transitions) before any chart read or state change.
    - **Fresh Bullish Catalyst Rule**: If a bullish catalyst is under 1 session old, block bearish ideas until a confirmed CHOCH + failed retest.
 4. **Closed Bars Only (Zero Lookahead)**:
    - Every signal reads strictly **closed** candles only. Never evaluate the currently forming open bar as a confirmed signal.
@@ -19,8 +19,8 @@ alwaysApply: true
    - A level breaks ONLY on a **15m close beyond the level by >= 0.1% of price**, OR **two consecutive 5m closes beyond it**, WITH **volume expansion (> 20-bar average / time-of-day RVOL)**.
    - For 0-1DTE contracts, enforce the 5m version.
 6. **Level Tier Ranking**:
-   - **Tier 1**: Session VWAP (reset 7:30 MST, slope over last 6 closed 5m bars), GEX Call/Put Wall clusters, Gamma Flip.
-   - **Tier 2**: PDH/PDL/PDC, PMH/PML (2:00-7:30 MST, frozen at 7:30 MST), Opening Range (15m: 7:30-7:45 MST; 30m: 7:30-8:00 MST), HTF levels (daily swings, 50/200-day MA).
+   - **Tier 1**: Session VWAP (reset at `09:30 ET` RTH open, slope over last 6 closed 5m bars), GEX Call/Put Wall clusters, Gamma Flip.
+   - **Tier 2**: PDH/PDL/PDC, PMH/PML (`04:00-09:30 ET`, frozen at `09:30 ET`), Opening Range (15m: `09:30-09:45 ET`; 30m: `09:30-10:00 ET`), HTF levels (daily swings, 50/200-day MA).
    - **Tier 3**: Adaptive horizontal S/R zones (15m/daily confirmed pivots clustered within 0.25 ATR; top 3 above/below), 3+ touch trendlines/channels, Anchored VWAP (max 2), Volume Profile (POC/VAH/VAL; acceptance = 2 closed 15m bars outside).
    - **Tier 4 (Info Only — NEVER decision triggers)**: Round numbers ($1/$5/$10 only if within 0.3 ATR and confluent), Fibonacci (off by default), Dark Pool prints, Max Pain, 0DTE expiry pinning.
 7. **Flow & GEX Are Confirm/Veto Only**:
@@ -34,5 +34,5 @@ alwaysApply: true
    - Always include: (1) 1 concise line of why, (2) exact underlying `Kill-Price`, (3) exact condition that flips the call.
 10. **Behavioral & Risk Guardrails**:
     - Underlying invalidation stop (`Kill-Price`) is primary.
-    - Flag: Chasing (`>1.5 ATR` from VWAP or 3+ expansion bars), Revenge Trading (`<10 min` after a loss or sizing up after a loss), Holding Losers (`Invalidated` held 2+ bars), Lottery OTM Weeklies (strike farther than straddle-implied move), Wide Spreads (`>5%` of mid or `>$0.10` sub-$2), 0DTE Lunch Lull Theta Bleed (9:30-11:30 MST), Expiry-Day Pin/Exercise Risk (after 13:00 MST within 0.25 ATR of held strike).
-11. **Timezone**: All displays anchored to MST (`America/Phoenix`, UTC-7; winter open 7:30 MST, close 14:00 MST).
+    - Flag: Chasing (`>1.5 ATR` from VWAP or 3+ expansion bars), Revenge Trading (`<10 min` after a loss or sizing up after a loss), Holding Losers (`Invalidated` held 2+ bars), Lottery OTM Weeklies (strike farther than straddle-implied move), Wide Spreads (`>5%` of mid or `>$0.10` sub-$2), 0DTE Lunch Lull Theta Bleed (`11:30-13:30 ET`), Expiry-Day Pin/Exercise Risk (final 60 minutes before actual ET close — `15:00 ET` regular / `12:00 ET` early close — within 0.25 ATR of held strike).
+11. **Timezone**: Store UTC internally; anchor exchange calendars, holidays, early closes, and macro windows to `America/New_York` (ET); display human-facing times in `America/Phoenix` (MST, UTC-7; 06:30-13:00 MST in EDT, 07:30-14:00 MST in EST).
